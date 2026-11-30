@@ -1,0 +1,298 @@
+import streamlit as st
+import io, os, html, hmac, hashlib, json, base64, re, time
+from PIL import Image
+from openpyxl import Workbook, load_workbook
+from core import Store, STATES, DELIVERY, money, local, cents, get_asset, put_asset
+from documents import pdf_order,png_order
+from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,list_fichas,read_ficha
+
+st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
+st.markdown('''<style>.hh-title{background:#171717;color:#ff7900;padding:14px;text-align:center;border-radius:8px;font-weight:850;letter-spacing:1px;font-size:24px}.hh-normal{color:#aaa;font-size:.85rem;position:relative;display:inline-block;margin-right:12px}.hh-normal:after{content:'';position:absolute;left:-2px;right:-2px;top:50%;height:1.4px;background:#aaa;transform:rotate(-13deg)}.hh-offer{color:#ed710c;font-size:1.05rem;font-weight:800}.hh-name{font-size:.93rem;font-weight:800}.hh-small{font-size:.82rem;line-height:1.35}.hh-sold{color:white;background:#c62828;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:.78rem}</style>''',unsafe_allow_html=True)
+def config(k,default=None):
+    try:return st.secrets.get(k,default)
+    except Exception:return default
+DEMO=os.getenv('HH_DEMO')=='1'
+DB=config('database_url') or os.getenv('DATABASE_URL')
+if not DB and DEMO:DB='sqlite:///demo.db'
+if not DB:st.error('Aplicación aún no configurada. El administrador debe conectar la base de datos.');st.stop()
+if not DEMO and not str(DB).startswith(('postgres://','postgresql://','postgresql+psycopg://')):st.error('Se requiere PostgreSQL persistente para producción.');st.stop()
+@st.cache_resource
+def store_for(url):return Store(url)
+try:store=store_for(DB)
+except Exception:st.error('No se pudo conectar con la base de datos. Contacta al administrador.');st.stop()
+if DEMO:
+    st.warning('MODO DEMOSTRACIÓN. No introducir datos reales ni realizar pagos.')
+    if not store.catalog(True):
+        for p in [('018-LAV','LAVASECADORAS','LAVA-SECADORA SAMSUNG 18 KG/11 KG (2 en 1)','WD18DB8995BZT2','18/11 Kg | Inverter',18600,9800),('012-TV','TELEVISORES','SMART TV LG 55” UHD 4K','EJEMPLO-TV','55 pulgadas | UHD',6000,4200),('025-REF','REFRIGERADORES','REFRIGERADOR MABE 370 L','EJEMPLO-REF','370 L | No Frost',5600,3900)]:store.save_product(dict(zip(['code','category','name','model','description','normal','offer'],p)))
+logo=get_asset(store,'logo');qr=get_asset(store,'qr')
+if logo:st.image(logo,width=180)
+else:st.markdown('### HIPER HOUSE')
+st.caption('IMPORTADORA Y DISTRIBUIDORA DE EQUIPOS PARA EL HOGAR - HIPERHOUSE SRL | Nit 300 948 027')
+st.caption('📍 ORURO: Calle Bolivar #390 - Entre Av. Brasil y Rajka Bakovic  |  ☎ 78096999 | 62409595')
+def title(s):st.markdown(f'<div class="hh-title">{html.escape(s)}</div>',unsafe_allow_html=True)
+def status(o):
+    s=o['status']; color='#a87900' if s==STATES[0] else '#d02020' if s in STATES[4:] else '#138939'
+    val=html.escape(s)
+    if s==STATES[1]:val='PAGADO <span style="color:#ef710c">| EN PROCESO DE ENVIO</span>'
+    st.markdown(f'<div style="font-weight:800;color:{color};font-size:1.1rem">{val}</div>',unsafe_allow_html=True)
+    if s==STATES[0] and o.get('receipt'):st.info('Comprobante recibido. Pendiente de verificación por HIPER HOUSE.')
+
+def user_fields(prefix,old=None):
+    old=old or {}; d={}
+    st.subheader('DATOS DEL CLIENTE')
+    for k,l in [('nombre','1. NOMBRES Y APELLIDOS: *'),('ci','2. CARNET DE IDENTIDAD: *'),('celular','3. NUMERO DE CELULAR/WHATSAPP: *'),('ciudad','4. CIUDAD: *')]:d[k]=st.text_input(l,value=old.get(k,''),key=prefix+k,max_chars=150)
+    st.subheader('DATOS PARA LA FACTURA')
+    for k,l in [('razon','5. RAZON SOCIAL o NOMBRE:'),('nit','6. NIT:')]:d[k]=st.text_input(l,value=old.get(k,''),key=prefix+k,max_chars=150)
+    st.subheader('INFORMACION PARA EL ENVIO GRATUITO')
+    labels={DELIVERY[0]:DELIVERY[0],DELIVERY[1]:DELIVERY[1]+' (El Cliente recoje en la Transportadora) — Tiempo de Entrega hasta 24 Horas',DELIVERY[2]:DELIVERY[2]+' (La Transportadora le entrega en su domicilio) — Tiempo de Entrega hasta 24 - 48 Horas'}
+    d['modalidad']=st.radio('Seleccione una modalidad *',DELIVERY,index=DELIVERY.index(old['modalidad']) if old.get('modalidad') in DELIVERY else None,format_func=lambda x:labels[x],key=prefix+'modalidad') or ''
+    d['destino']=st.text_input('7. CIUDAD DEL ENVIO: *',value=old.get('destino',''),key=prefix+'destino',max_chars=150)
+    d['direccion']=st.text_area('8. DIRECCION DE ENTREGA:',value=old.get('direccion',''),key=prefix+'direccion',max_chars=500)
+    return d
+
+def product_img(photo):
+    if photo.startswith('data:image/png;base64,'):
+        try:st.image(base64.b64decode(photo.split(',',1)[1]),width=78)
+        except Exception:pass
+    elif photo.startswith('https://'):st.image(photo,width=78)
+    else:st.caption('SIN FOTO')
+
+def cart_ui(prefix,initial=None,original=None):
+    key=prefix+'cart'
+    if key not in st.session_state:st.session_state[key]=dict(initial or {})
+    cart=st.session_state[key]; ps=store.catalog(); by={p['code']:p for p in ps}; old=initial or {}; cats=sorted({p['category'] for p in ps})
+    st.subheader('SELECCIONA TUS PRODUCTOS')
+    cat=st.selectbox('Categoría', ['— Seleccionar categoría —']+cats,key=prefix+'cat')
+    if cat in cats:
+        search=st.text_input('Buscar por modelo, nombre o código',key=prefix+'search').lower().strip()
+        for p in [p for p in ps if p['category']==cat and (not search or search in ' '.join([p['name'],p['model'],p['code']]).lower())]:
+            with st.container(border=True):
+                a,b=st.columns([1,4]);
+                with a:product_img(p['photo'])
+                with b:
+                    st.markdown(f'<div class="hh-name">{html.escape(p["name"])}</div><div class="hh-small">{html.escape(p["description"])}<br>Modelo: #{html.escape(p["model"])}<br>Cod. Producto: {html.escape(p["code"])}</div><span class="hh-normal">{money(p["normal"])}</span><span class="hh-offer">{money(p["offer"])}</span>',unsafe_allow_html=True)
+                    if not p['available']:st.markdown('<span class="hh-sold">AGOTADO</span>',unsafe_allow_html=True)
+                    else:
+                        q=st.number_input('Cantidad',min_value=1,max_value=10000,value=1,step=1,key=prefix+'q'+p['code'])
+                        if st.button('AGREGAR AL CARRITO',key=prefix+'add'+p['code'],use_container_width=True):
+                            cart[p['code']]=min(10000,cart.get(p['code'],0)+q);st.session_state[prefix+'cartqty'+p['code']]=cart[p['code']];st.rerun()
+        def close():st.session_state[prefix+'cat']='— Seleccionar categoría —'
+        st.button('FINALIZAR SELECCIÓN DE CATEGORÍA',key=prefix+'close',on_click=close,use_container_width=True)
+    st.subheader('MI CARRITO DE COMPRAS')
+    if not cart:st.caption('Aún no has seleccionado productos.')
+    for code in list(cart):
+        p=(original or {}).get(code) or by.get(code) or {'name':code,'offer':0}; a,b,c=st.columns([4,2,1])
+        a.write(p['name']);a.caption(code+' · '+money(p['offer']))
+        q=b.number_input('Cantidad',min_value=1,max_value=10000,value=int(cart[code]),key=prefix+'cartqty'+code,label_visibility='collapsed');cart[code]=q
+        if c.button('✕',key=prefix+'rm'+code):cart.pop(code);st.session_state.pop(prefix+'cartqty'+code,None);st.rerun()
+    st.caption('ENVÍO GRATUITO · Bs. 0')
+    st.markdown(f'### TOTAL A PAGAR: {money(sum(((original or {}).get(c) or by.get(c,{})).get("offer",0)*q for c,q in cart.items()))}')
+    if initial:st.caption('Se conservan los precios originales de los productos existentes.')
+    return dict(cart)
+
+def docs(o):
+    pdf=pdf_order(o,logo,qr,DEMO);png=png_order(pdf);return pdf,png
+
+def side_effect(event,o):
+    failures=[]
+    for name,fn in [('Drive',lambda cfg:drive_backup(cfg,o,*docs(o))),('Correo',lambda cfg:notify(cfg,event,o)),('WhatsApp',lambda cfg:whatsapp(cfg,event,o))]:
+        cfg=config({'Drive':'drive','Correo':'smtp','WhatsApp':'whatsapp'}[name])
+        if cfg and not DEMO:
+            try:fn(dict(cfg))
+            except Exception:failures.append(name)
+    if failures:st.session_state['notice']='Orden guardada en la base de datos. No se completó: '+', '.join(failures)+'. Revisa la configuración.'
+
+def show_order(o,token=None,admin=False):
+    st.subheader(o['number']);status(o);st.caption('Fecha y hora de registro: '+local(o['created'])+' | Vence: '+local(o['expires'])+' | Versión: '+str(o['revision']))
+    for i in o['items']:st.write(f"{i['qty']} × {i['name']} · {i['code']} · {money(i['subtotal'])}")
+    st.markdown('### TOTAL: '+money(o['total']))
+    pdf,png=docs(o)
+    with st.expander('VER ORDEN DE COMPRA',expanded=True):
+        st.download_button('1. DESCARGAR PDF',pdf,o['number']+'.pdf','application/pdf',key='pdf'+o['number'],use_container_width=True)
+        st.download_button('2. DESCARGAR PNG',png,o['number']+'.png','image/png',key='png'+o['number'],use_container_width=True)
+        st.image(png,use_container_width=True)
+    if not admin:
+        base=str(config('public_url','')).rstrip('/')
+        link=f'{base}/?orden={o["number"]}&acceso={token}' if base else f'?orden={o["number"]}&acceso={token}'
+        st.info('Guarda este enlace privado para volver a consultar o modificar tu orden. No lo compartas con terceros.')
+        st.code(link,language=None)
+        if o['status']==STATES[0] and not o.get('receipt'):
+            if qr and not DEMO:st.image(qr,width=160);st.caption('QR bancario HIPER HOUSE. Paga el total de tu orden.')
+            else:st.warning('QR bancario aún no configurado. No realizar pagos.')
+            up=st.file_uploader('SUBIR COMPROBANTE DE PAGO',type=['pdf','png','jpg','jpeg'],key='receipt'+o['number'])
+            if st.button('ENVIAR COMPROBANTE',disabled=up is None or not qr or DEMO):
+                try:store.receipt(o['number'],token,up.getvalue(),up.type,o['revision']);side_effect('Comprobante recibido',store.get(o['number'],token));st.rerun()
+                except (ValueError,PermissionError) as e:st.error(str(e))
+            with st.expander('MODIFICAR ORDEN DE COMPRA'):
+                edit_ui(o,token,False)
+
+def edit_ui(o,token=None,admin=False):
+    pre=('adm' if admin else 'cli')+o['number']+str(o['revision']);d=user_fields(pre,o['customer']);cart=cart_ui(pre,{i['code']:i['qty'] for i in o['items']},{i['code']:i for i in o['items']})
+    if st.button('GUARDAR CAMBIOS',key=pre+'save',disabled=not cart):
+        try:store.edit(o['number'],d,cart,o['revision'],token,admin);side_effect('Orden modificada',store.get(o['number'],token,admin));st.rerun()
+        except (ValueError,PermissionError) as e:st.error(str(e))
+
+def safe_cell(v):
+    return "'"+v if isinstance(v,str) and v.startswith(('=','+','-','@')) else v
+
+def workbook(rows,sheet):
+    wb=Workbook();ws=wb.active;ws.title=sheet
+    for r in rows:ws.append([safe_cell(v) for v in r])
+    from openpyxl.styles import Font,PatternFill
+    for c in ws[1]:c.font=Font(color='FFFFFF',bold=True);c.fill=PatternFill('solid',fgColor='202020')
+    ws.freeze_panes='A2';ws.auto_filter.ref=ws.dimensions
+    for col in ws.columns:ws.column_dimensions[col[0].column_letter].width=min(55,max(14,max(len(str(c.value or '')) for c in col)+2))
+    b=io.BytesIO();wb.save(b);return b.getvalue()
+
+HEAD=['codigo','categoria','nombre','modelo','descripcion','precio_normal','precio_oferta','imagen_url','disponible','visible']
+def products_admin():
+    st.subheader('PRODUCTOS'); ps=store.catalog(True); codes={p['code']:p for p in ps}
+    choice=st.selectbox('Producto', ['— Nuevo producto —']+list(codes),format_func=lambda x: x if x not in codes else x+' · '+codes[x]['name']);p=codes.get(choice,{})
+    with st.form('product'+choice):
+        code=st.text_input('CÓDIGO DEL PRODUCTO',p.get('code',''),disabled=bool(p));cat=st.text_input('Categoría',p.get('category',''));name=st.text_input('Nombre',p.get('name',''));model=st.text_input('Modelo',p.get('model',''));desc=st.text_area('Descripción corta',p.get('description',''));normal=st.number_input('PRECIO NORMAL (Bs)',min_value=0.0,value=p.get('normal',0)/100,step=1.0);offer=st.number_input('PRECIO DE OFERTA (Bs)',min_value=0.0,value=p.get('offer',0)/100,step=1.0);photo=st.file_uploader('Foto miniatura',type=['png','jpg','jpeg']);avail=st.checkbox('DISPONIBLE (desmarcar para AGOTADO)',bool(p.get('available',1)));visible=st.checkbox('Visible en catálogo',bool(p.get('visible',1)));go=st.form_submit_button('GUARDAR PRODUCTO')
+    if go:
+        try:store.save_product(dict(code=code,category=cat.upper(),name=name,model=model,description=desc,normal=normal,offer=offer,photo=photo_data(photo.getvalue()) if photo else p.get('photo',''),available=avail,visible=visible));st.success('Producto guardado.');st.rerun()
+        except ValueError as e:st.error(str(e))
+    st.download_button('DESCARGAR PLANTILLA EXCEL',workbook([HEAD],'Productos'),'plantilla_productos.xlsx')
+    ex=st.file_uploader('Importar Excel (usar plantilla)',type=['xlsx'])
+    if ex and st.button('IMPORTAR EXCEL'):
+        try:
+            ws=load_workbook(io.BytesIO(ex.getvalue()),read_only=True,data_only=True).active;it=ws.values;header=list(next(it)); assert header==HEAD,'Encabezados incorrectos.';count=0;errors=[]
+            for n,row in enumerate(it,2):
+                if not any(x is not None for x in row):continue
+                try:
+                    d=dict(zip(HEAD,row));old=codes.get(str(d['codigo']),{});flag=lambda v: str(v).strip().lower() not in ['0','false','no','agotado']
+                    url=str(d['imagen_url'] or old.get('photo',''));assert not url or url.startswith(('https://','data:image/png;base64,')),'Imagen debe ser HTTPS.'
+                    store.save_product(dict(code=d['codigo'],category=str(d['categoria']).upper(),name=d['nombre'],model=d['modelo'],description=d['descripcion'] or '',normal=d['precio_normal'],offer=d['precio_oferta'],photo=url,available=flag(d['disponible']),visible=flag(d['visible'])));count+=1
+                except Exception:errors.append(f'Fila {n}: datos inválidos')
+            st.success(f'{count} productos importados.');[st.warning(e) for e in errors]
+        except Exception:st.error('No se pudo importar. Verifica la plantilla y los datos.')
+    st.subheader('Importar desde biblioteca de fichas')
+    st.caption('Carga los archivos ZIP originales HHFICHA_. Se importan datos y fotos sin alterar la biblioteca.')
+    zs=st.file_uploader('Fichas editables ZIP',type=['zip'],accept_multiple_files=True);cat=st.text_input('Categoría para estas fichas')
+    if st.button('IMPORTAR FICHAS',disabled=not zs or not cat):
+        for z in zs:
+            try:store.save_product(import_ficha(z.getvalue(),cat.upper()));st.success(z.name+' importado')
+            except Exception:st.error(z.name+': no se pudo importar. Revisa los precios y campos.')
+
+    cfg=config('catalog_drive')
+    if cfg:
+        st.subheader('Biblioteca de Google Drive (solo lectura)')
+        if st.button('CONSULTAR FICHAS EN DRIVE'):
+            try:st.session_state['hh_fichas']=list_fichas(dict(cfg))
+            except Exception:st.error('No se pudo conectar a la biblioteca.')
+        found=st.session_state.get('hh_fichas',[])
+        if found:
+            options={f['id']:f for f in found}
+            chosen=st.multiselect('Seleccionar fichas',list(options),format_func=lambda fid:options[fid]['name']);group=st.text_input('Categoría de las fichas seleccionadas',key='drive_cat')
+            if st.button('IMPORTAR SELECCIÓN DE DRIVE',disabled=not chosen or not group):
+                for fid in chosen:
+                    try:store.save_product(import_ficha(read_ficha(dict(cfg),fid),group.upper()));st.success(options[fid]['name']+' importado')
+                    except Exception:st.error(options[fid]['name']+': error de importación.')
+
+def orders_admin():
+    rows=store.list();st.subheader('ÓRDENES DE COMPRA');st.metric('Órdenes registradas',len(rows));st.metric('Importe confirmado',money(sum(o['paid'] for o in rows if o['status']!=STATES[5])))
+    hdr=['Orden','Registro','Vencimiento','Estado','Versión','Cliente','CI','Celular','Ciudad','Razón social','NIT','Modalidad','Destino','Dirección','Código','Modelo','Producto','Cantidad','Precio unitario Bs','Subtotal Bs','Total orden Bs','Pagado Bs']
+    rr=[hdr]
+    for o in rows:
+        d=o['customer']
+        for i in o['items']:rr.append([o['number'],local(o['created']),local(o['expires']),o['status'],o['revision'],*[d[k] for k in ['nombre','ci','celular','ciudad','razon','nit','modalidad','destino','direccion']],i['code'],i['model'],i['name'],i['qty'],i['offer']/100,i['subtotal']/100,o['total']/100,o['paid']/100])
+    st.download_button('EXPORTAR ÓRDENES A EXCEL',workbook(rr,'Órdenes'),'ordenes_hiper_house.xlsx')
+    filt=st.selectbox('Filtrar estado',['TODOS']+STATES);query=st.text_input('Buscar orden, nombre o celular').lower();rows=[o for o in rows if (filt=='TODOS' or o['status']==filt) and query in (o['number']+' '+o['customer']['nombre']+' '+o['customer']['celular']).lower()]
+    if not rows:st.info('No hay órdenes que coincidan.');return
+    by={o['number']:o for o in rows};n=st.selectbox('Selecciona orden',list(by),format_func=lambda n:n+' · '+by[n]['customer']['nombre']);o=by[n];show_order(o,admin=True);s=o['status']
+    if o.get('receipt'):st.download_button('VER COMPROBANTE RECIBIDO',o['receipt'],'comprobante.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['receipt_mime']],o['receipt_mime']);st.caption('Comprobante recibido para versión '+str(o['receipt_revision']))
+    if s in [STATES[0],STATES[4]]:
+        hours=st.number_input('Horas adicionales',min_value=0.25,max_value=8760.0,value=2.0,step=0.25)
+        if st.button('AMPLIAR / REACTIVAR'):
+            try:store.extend(n,hours);side_effect('Validez ampliada',store.get(n,admin=True));st.rerun()
+            except ValueError as e:st.error(str(e))
+    if s==STATES[0]:
+        paid=st.number_input('Importe verificado (Bs)',min_value=0.0,value=o['total']/100)
+        if st.button('CONFIRMAR PAGO'):
+            try:store.transition(n,STATES[1],cents(paid));side_effect('Pago confirmado',store.get(n,admin=True));st.rerun()
+            except ValueError as e:st.error(str(e))
+        if o.get('receipt'):
+            reason=st.text_input('Motivo de rechazo del comprobante')
+            if st.button('RECHAZAR COMPROBANTE',disabled=not reason):store.reject_receipt(n,reason);side_effect('Comprobante rechazado',store.get(n,admin=True));st.rerun()
+    if s==STATES[1]:
+        st.write('Diferencia por conciliar: '+money(o['total']-o['paid']))
+        pay=st.number_input('Importe total recibido tras conciliación',min_value=0.0,value=o['paid']/100);note=st.text_input('Motivo / pago adicional / devolución')
+        if st.button('REGISTRAR CONCILIACIÓN',disabled=not note):store.reconcile(n,cents(pay),note);st.rerun()
+        if st.button('MARCAR PAGADO | ENVIADO'):
+            try:store.transition(n,STATES[2]);side_effect('Pedido enviado',store.get(n,admin=True));st.rerun()
+            except ValueError as e:st.error(str(e))
+    if s==STATES[2] and st.button('MARCAR ENTREGADO AL CLIENTE'):store.transition(n,STATES[3]);side_effect('Pedido entregado',store.get(n,admin=True));st.rerun()
+    if s in [STATES[0],STATES[1],STATES[4]]:
+        with st.expander('MODIFICAR ORDEN'):edit_ui(o,admin=True)
+        with st.expander('ANULAR ORDEN'):
+            note=st.text_input('Motivo de anulación y devolución si corresponde');confirm=st.checkbox('Confirmo la anulación')
+            if st.button('ANULAR',disabled=not note or not confirm):store.transition(n,STATES[5],note=note);side_effect('Orden anulada',store.get(n,admin=True));st.rerun()
+    if config('drive') and st.button('REINTENTAR RESPALDO DRIVE'):
+        try:drive_backup(dict(config('drive')),o,*docs(o));st.success('Respaldo enviado a Drive.')
+        except Exception:st.error('No se pudo guardar en Drive.')
+    with st.expander('HISTORIAL'):
+        for e in store.events(n):st.write(local(e['time'])+' | '+e['actor']+' | '+e['event'])
+
+def settings_admin():
+    st.subheader('CONFIGURACIÓN CORPORATIVA')
+    for k,l in [('logo','LOGO ORIGINAL'),('qr','QR BANCARIO DE MONTO ABIERTO')]:
+        cur=get_asset(store,k)
+        if cur:st.image(cur,width=160)
+        up=st.file_uploader(l,type=['png','jpg','jpeg'],key=k)
+        if st.button('GUARDAR '+l,disabled=up is None):
+            try:
+                with Image.open(io.BytesIO(up.getvalue())) as im:im.verify()
+                put_asset(store,k,up.getvalue());st.rerun()
+            except Exception:st.error('Archivo inválido.')
+    for k in ['drive','smtp','whatsapp','public_url']:st.write(k+': '+('Configurado' if config(k) else 'Pendiente de configurar'))
+
+def login():
+    if st.session_state.get('admin') and time.time()-st.session_state.get('admin_last',0)<1800:
+        st.session_state['admin_last']=time.time();return True
+    st.session_state.pop('admin',None)
+    if time.time()<st.session_state.get('login_lock',0):st.warning('Demasiados intentos. Intenta más tarde.');return False
+    expected=config('admin_password_hash') or ''
+    with st.form('login'):
+        u=st.text_input('Usuario');pw=st.text_input('Contraseña',type='password');go=st.form_submit_button('INGRESAR')
+    if go:
+        try:
+            salt,digest=expected.split('$');actual=hashlib.pbkdf2_hmac('sha256',pw.encode(),bytes.fromhex(salt),600000).hex();ok=hmac.compare_digest(actual,digest) and hmac.compare_digest(u,str(config('admin_user','admin')))
+        except Exception:ok=False
+        if DEMO and u=='demo' and pw=='demo':ok=True
+        if ok:st.session_state['admin']=True;st.session_state['admin_last']=time.time();st.session_state['login_fail']=0;st.rerun()
+        else:
+            st.session_state['login_fail']=st.session_state.get('login_fail',0)+1
+            if st.session_state['login_fail']>=5:st.session_state['login_lock']=time.time()+300;st.session_state['login_fail']=0
+            st.error('Acceso denegado.')
+    return False
+
+notice=st.session_state.pop('notice',None)
+if notice:st.warning(notice)
+n=st.query_params.get('orden');token=st.query_params.get('acceso')
+if n and token:
+    title('CONSULTAR ORDEN DE COMPRA')
+    try:show_order(store.get(n,token),token)
+    except PermissionError:st.error('Enlace inválido o no autorizado.')
+    if st.button('NUEVA SOLICITUD'):
+        for k in list(st.session_state):
+            if k.startswith('new'):del st.session_state[k]
+        st.query_params.clear();st.rerun()
+else:
+    mode=st.sidebar.radio('HIPER HOUSE',['SOLICITUD DE COMPRA','PANEL ADMINISTRATIVO'])
+    if mode=='SOLICITUD DE COMPRA':
+        title(mode);d=user_fields('new');cart=cart_ui('new')
+        ready=bool(logo and qr and config('public_url')) or DEMO
+        if not ready:st.info('La tienda todavía está en configuración. No se reciben pedidos.')
+        if st.button('GENERAR ORDEN DE COMPRA',type='primary',disabled=not cart or not ready,use_container_width=True):
+            try:
+                n,token=store.create(d,cart);st.query_params.update(orden=n,acceso=token);side_effect('Nueva solicitud',store.get(n,token));st.session_state.pop('newcart',None);st.rerun()
+            except ValueError as e:st.error(str(e))
+    else:
+        title(mode)
+        if login():
+            if st.sidebar.button('CERRAR SESIÓN'):st.session_state.pop('admin',None);st.rerun()
+            section=st.sidebar.radio('Administración',['Órdenes','Productos','Configuración'])
+            if section=='Órdenes':orders_admin()
+            elif section=='Productos':products_admin()
+            else:settings_admin()
