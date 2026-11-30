@@ -1,0 +1,161 @@
+import hashlib, secrets, json, re
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
+from sqlalchemy import (create_engine, MetaData, Table, Column, String, Integer, Text, LargeBinary, select, insert, update, func)
+from sqlalchemy.exc import IntegrityError
+
+TZ=ZoneInfo('America/La_Paz')
+STATES=['PENDIENTE DE PAGO','PAGADO | EN PROCESO DE ENVIO','PAGADO | ENVIADO','ENTREGADO AL CLIENTE','VENCIDA','ANULADA']
+DELIVERY=['RECOJO EN TIENDA EN ORURO.','ENVIO POR TRANSPORTADORA','ENVIO DIRECTO A DOMICILIO.']
+FIELDS=['nombre','ci','celular','ciudad','razon','nit','modalidad','destino','direccion']
+M=MetaData()
+products=Table('products',M,Column('code',String(80),primary_key=True),Column('category',String(120),nullable=False),Column('name',Text,nullable=False),Column('model',Text,nullable=False),Column('description',Text,nullable=False),Column('normal',Integer,nullable=False),Column('offer',Integer,nullable=False),Column('photo',Text,nullable=False),Column('available',Integer,nullable=False),Column('visible',Integer,nullable=False))
+counter=Table('counter',M,Column('id',Integer,primary_key=True),Column('value',Integer,nullable=False))
+orders=Table('orders',M,Column('number',String(80),primary_key=True),Column('token_hash',String(64),unique=True,nullable=False),Column('created',String(40),nullable=False),Column('expires',String(40),nullable=False),Column('updated',String(40),nullable=False),Column('status',String(100),nullable=False),Column('revision',Integer,nullable=False),Column('customer',Text,nullable=False),Column('items',Text,nullable=False),Column('total',Integer,nullable=False),Column('paid',Integer,nullable=False),Column('receipt',LargeBinary),Column('receipt_mime',String(80)),Column('receipt_revision',Integer))
+history=Table('history',M,Column('id',Integer,primary_key=True,autoincrement=True),Column('number',String(80),nullable=False),Column('time',String(40),nullable=False),Column('actor',String(80),nullable=False),Column('event',String(120),nullable=False),Column('snapshot',Text,nullable=False))
+
+def now(): return datetime.now(timezone.utc)
+def stamp(dt=None): return (dt or now()).astimezone(timezone.utc).isoformat()
+def local(s): return datetime.fromisoformat(s).astimezone(TZ).strftime('%d/%m/%Y %H:%M:%S')
+def money(c): return 'Bs. '+f'{Decimal(c)/100:,.2f}'.replace(',','_').replace('.',',').replace('_','.')
+def cents(v):
+    try:
+        d=Decimal(str(v).strip())
+        if not d.is_finite() or d<0 or d>10000000: raise ValueError()
+        return int((d*100).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+    except (InvalidOperation,ValueError): raise ValueError('Precio inválido.')
+def digest(s): return hashlib.sha256(s.encode()).hexdigest()
+def dump(x): return json.dumps(x,ensure_ascii=False)
+def effective(row):
+    if row['status']==STATES[0] and now()>=datetime.fromisoformat(row['expires']): return STATES[4]
+    return row['status']
+def decoded(r):
+    if not r: return None
+    d=dict(r);d['customer']=json.loads(d['customer']);d['items']=json.loads(d['items']);d['status']=effective(d);return d
+
+def clean_customer(d):
+    out={k:str(d.get(k,'')).strip()[:500] for k in FIELDS}
+    if not all(out[k] for k in ['nombre','ci','celular','ciudad','destino']): raise ValueError('Completa todos los campos obligatorios.')
+    if out['modalidad'] not in DELIVERY: raise ValueError('Selecciona una modalidad de entrega.')
+    if not re.fullmatch(r'[+0-9 ()-]{7,30}',out['celular']): raise ValueError('Número de celular inválido.')
+    return out
+
+class Store:
+    def __init__(self,url):
+        if url.startswith('postgres://'): url=url.replace('postgres://','postgresql+psycopg://',1)
+        if url.startswith('postgresql://'): url=url.replace('postgresql://','postgresql+psycopg://',1)
+        self.engine=create_engine(url,pool_pre_ping=True)
+        M.create_all(self.engine)
+        try:
+            with self.engine.begin() as c: c.execute(insert(counter).values(id=1,value=999))
+        except IntegrityError: pass
+    def catalog(self,all=False):
+        with self.engine.connect() as c:
+            q=select(products).order_by(products.c.category,products.c.name)
+            return [dict(r) for r in c.execute(q if all else q.where(products.c.visible==1)).mappings()]
+    def save_product(self,p):
+        d={k:str(p.get(k,'')).strip() for k in ['code','category','name','model','description','photo']}
+        if not all(d[k] for k in ['code','category','name','model']): raise ValueError('Código, categoría, nombre y modelo son obligatorios.')
+        if len(d['code'])>80 or len(d['category'])>120: raise ValueError('Código o categoría demasiado largo.')
+        d['normal']=cents(p['normal']);d['offer']=cents(p['offer'])
+        if not 0<d['offer']<=d['normal']: raise ValueError('El precio de oferta debe ser positivo y no superar el normal.')
+        d.update(available=int(bool(p.get('available',True))),visible=int(bool(p.get('visible',True))))
+        with self.engine.begin() as c:
+            if c.execute(select(products.c.code).where(products.c.code==d['code'])).first(): c.execute(update(products).where(products.c.code==d['code']).values(**d))
+            else: c.execute(insert(products).values(**d))
+    def _items(self,c,cart,old=None):
+        old={i['code']:i for i in (old or [])}; result=[]
+        for code,qty in cart.items():
+            qty=int(qty)
+            if qty<=0: continue
+            if qty>10000: raise ValueError('Cantidad demasiado grande.')
+            p=c.execute(select(products).where(products.c.code==code).with_for_update()).mappings().first()
+            if not p or not p['available'] or not p['visible']:
+                if code not in old or qty>old[code]['qty']: raise ValueError(f'Producto no disponible: {code}')
+            line=dict(old[code]) if code in old else {k:p[k] for k in ['code','name','model','description','offer']}
+            line.update(qty=qty,subtotal=qty*line['offer']);result.append(line)
+        if not result: raise ValueError('Selecciona al menos un producto.')
+        total=sum(i['subtotal'] for i in result)
+        if total>2_000_000_000:raise ValueError('Importe máximo superado.')
+        return result,total
+    def _log(self,c,d,actor,event):
+        snapshot={k:v for k,v in d.items() if k not in ['receipt','token_hash']}
+        c.execute(insert(history).values(number=d['number'],time=stamp(),actor=actor,event=event,snapshot=dump(snapshot)))
+    def create(self,customer,cart):
+        customer=clean_customer(customer); token=secrets.token_urlsafe(32)
+        with self.engine.begin() as c:
+            n=c.execute(update(counter).where(counter.c.id==1).values(value=counter.c.value+1).returning(counter.c.value)).scalar_one()
+            items,total=self._items(c,cart); t=now(); number=f'OC-{t.astimezone(TZ):%m%d%y}-{n}'
+            d=dict(number=number,token_hash=digest(token),created=stamp(t),expires=stamp(t+timedelta(hours=2)),updated=stamp(t),status=STATES[0],revision=1,customer=dump(customer),items=dump(items),total=total,paid=0)
+            c.execute(insert(orders).values(**d)); self._log(c,d,'Cliente','Creación')
+        return number,token
+    def _get(self,c,number,token=None,admin=False,lock=False):
+        q=select(orders).where(orders.c.number==number)
+        if not admin:
+            if not token: raise PermissionError('Acceso no autorizado.')
+            q=q.where(orders.c.token_hash==digest(token))
+        if lock:q=q.with_for_update()
+        r=c.execute(q).mappings().first()
+        if not r: raise PermissionError('Orden no encontrada o acceso no autorizado.')
+        return dict(r)
+    def get(self,number,token=None,admin=False):
+        with self.engine.connect() as c: return decoded(self._get(c,number,token,admin))
+    def list(self):
+        with self.engine.connect() as c: return [decoded(r) for r in c.execute(select(orders).order_by(orders.c.created.desc())).mappings()]
+    def events(self,number):
+        with self.engine.connect() as c: return [dict(r) for r in c.execute(select(history).where(history.c.number==number).order_by(history.c.id)).mappings()]
+    def _write(self,c,raw,values,actor,event):
+        values.update(updated=stamp()); c.execute(update(orders).where(orders.c.number==raw['number']).values(**values)); self._log(c,{**raw,**values},actor,event)
+    def edit(self,number,customer,cart,revision,token=None,admin=False):
+        with self.engine.begin() as c:
+            r=self._get(c,number,token,admin,True); s=effective(r)
+            if r['revision']!=revision: raise ValueError('La orden cambió. Recarga antes de editar.')
+            if s not in ([STATES[0],STATES[1],STATES[4]] if admin else [STATES[0]]) or (not admin and r['receipt']): raise ValueError('No se permite editar en este estado.')
+            items,total=self._items(c,cart,json.loads(r['items'])); d=clean_customer(customer)
+            # Preserve payment amount; any difference must be reconciled manually before shipment.
+            self._write(c,r,dict(customer=dump(d),items=dump(items),total=total,revision=revision+1,status=s), 'Administrador' if admin else 'Cliente','Modificación')
+    def extend(self,number,hours):
+        if not 0<hours<=8760: raise ValueError('Duración inválida.')
+        with self.engine.begin() as c:
+            r=self._get(c,number,admin=True,lock=True)
+            if effective(r) not in [STATES[0],STATES[4]]: raise ValueError('Solo se amplían órdenes pendientes o vencidas.')
+            expiry=max(now(),datetime.fromisoformat(r['expires']))+timedelta(hours=hours)
+            self._write(c,r,dict(expires=stamp(expiry),status=STATES[0],revision=r['revision']+1),'Administrador','Ampliación de validez')
+    def receipt(self,number,token,data,mime,revision):
+        if not data or len(data)>10*1024*1024: raise ValueError('Comprobante máximo de 10 MB.')
+        if not ((mime=='application/pdf' and data.startswith(b'%PDF-')) or (mime=='image/png' and data.startswith(b'\x89PNG\r\n\x1a\n')) or (mime=='image/jpeg' and data.startswith(b'\xff\xd8\xff'))): raise ValueError('Solo PDF, PNG o JPG válidos.')
+        with self.engine.begin() as c:
+            r=self._get(c,number,token,lock=True)
+            if effective(r)!=STATES[0] or revision!=r['revision']: raise ValueError('Orden vencida o modificada; consulta la versión vigente.')
+            if r['receipt']: raise ValueError('Ya existe un comprobante pendiente de revisión.')
+            self._write(c,r,dict(receipt=data,receipt_mime=mime,receipt_revision=revision),'Cliente','Comprobante recibido')
+    def transition(self,number,target,paid=None,note=''):
+        with self.engine.begin() as c:
+            r=self._get(c,number,admin=True,lock=True); s=effective(r)
+            allowed={STATES[0]:[STATES[1],STATES[5]],STATES[1]:[STATES[2],STATES[5]],STATES[2]:[STATES[3]],STATES[3]:[],STATES[4]:[STATES[5]],STATES[5]:[]}
+            if target not in allowed[s]: raise ValueError('Cambio de estado no permitido.')
+            p=r['paid'] if paid is None else paid
+            if target in [STATES[1],STATES[2]] and p!=r['total']: raise ValueError('Verifica y concilia el importe antes de continuar.')
+            if target==STATES[5] and r['paid'] and not note.strip(): raise ValueError('Registra motivo y tratamiento del pago.')
+            self._write(c,r,dict(status=target,paid=p,revision=r['revision']+1),'Administrador','Estado: '+target+(' | '+note if note else ''))
+    def reconcile(self,number,paid,note):
+        if not note.strip(): raise ValueError('Indica el motivo de la conciliación.')
+        with self.engine.begin() as c:
+            r=self._get(c,number,admin=True,lock=True)
+            if effective(r)!=STATES[1]: raise ValueError('Solo para órdenes pagadas en preparación.')
+            self._write(c,r,dict(paid=paid),'Administrador','Conciliación: '+note)
+    def reject_receipt(self,number,note):
+        if not note.strip(): raise ValueError('Indica el motivo.')
+        with self.engine.begin() as c:
+            r=self._get(c,number,admin=True,lock=True)
+            if effective(r)!=STATES[0] or not r['receipt']: raise ValueError('No hay comprobante pendiente.')
+            self._write(c,r,dict(receipt=None,receipt_mime=None,receipt_revision=None),'Administrador','Comprobante rechazado: '+note)
+
+assets=Table('assets',M,Column('name',String(80),primary_key=True),Column('data',LargeBinary,nullable=False))
+def put_asset(store,name,data):
+    with store.engine.begin() as c:
+        if c.execute(select(assets.c.name).where(assets.c.name==name)).first(): c.execute(update(assets).where(assets.c.name==name).values(data=data))
+        else:c.execute(insert(assets).values(name=name,data=data))
+def get_asset(store,name):
+    with store.engine.connect() as c:return c.execute(select(assets.c.data).where(assets.c.name==name)).scalar()
