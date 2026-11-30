@@ -1,0 +1,70 @@
+import io, json, zipfile
+from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+import pytest, fitz
+from PIL import Image
+from sqlalchemy import update
+from core import Store, STATES, DELIVERY, cents, stamp, now, orders, put_asset, get_asset
+from documents import pdf_order, png_order
+from integrations import import_ficha
+
+@pytest.fixture
+def db(tmp_path):
+    s=Store('sqlite:///'+str(tmp_path/'test.db'))
+    for code,price in [('018-LAV',9800),('012-TV',4200)]:s.save_product(dict(code=code,category='TEST',name='Producto '+code,model='MODELO '+code,description='Inverter',normal=price+1000,offer=price))
+    return s
+C=dict(nombre='CLIENTE DE PRUEBA',ci='0000000',celular='70000000',ciudad='Oruro',razon='',nit='',modalidad=DELIVERY[0],destino='Oruro',direccion='')
+def test_create_and_security(db):
+    n,t=db.create(C,{'018-LAV':1,'012-TV':2});o=db.get(n,t)
+    assert n.endswith('-1000') and o['total']==1820000 and o['status']==STATES[0]
+    with pytest.raises(PermissionError):db.get(n,'fake')
+    with pytest.raises(ValueError):db.create(dict(C,ci=''),{'018-LAV':1})
+    assert db.create(C,{'018-LAV':1})[0].endswith('-1001')
+def test_edit_and_expiration(db):
+    n,t=db.create(C,{'018-LAV':1});o=db.get(n,t);db.edit(n,C,{'018-LAV':2},1,t);x=db.get(n,t);assert x['total']==1960000 and x['expires']==o['expires'] and x['revision']==2
+    with pytest.raises(ValueError):db.edit(n,C,{'018-LAV':3},1,t)
+    with db.engine.begin() as c:c.execute(update(orders).values(expires=stamp(now()-timedelta(seconds=1))))
+    assert db.get(n,t)['status']==STATES[4]
+    with pytest.raises(ValueError):db.edit(n,C,{'018-LAV':2},2,t)
+    db.extend(n,3);assert db.get(n,t)['status']==STATES[0] and len(db.events(n))==3
+
+def test_paid_and_shipping(db):
+    n,t=db.create(C,{'018-LAV':1});db.receipt(n,t,b'%PDF-fake','application/pdf',1)
+    with pytest.raises(ValueError):db.edit(n,C,{'018-LAV':2},1,t)
+    with pytest.raises(ValueError):db.transition(n,STATES[1],1)
+    db.transition(n,STATES[1],980000);o=db.get(n,t);db.edit(n,C,{'018-LAV':2},o['revision'],admin=True)
+    with pytest.raises(ValueError):db.transition(n,STATES[2])
+    db.reconcile(n,1960000,'Pago adicional verificado');db.transition(n,STATES[2]);db.transition(n,STATES[3]);assert db.get(n,t)['status']==STATES[3]
+
+def test_sold(db):
+    n,t=db.create(C,{'018-LAV':1});db.save_product(dict(code='018-LAV',category='TEST',name='Producto',model='Modelo',normal=10000,offer=9000,available=False))
+    with pytest.raises(ValueError):db.create(C,{'018-LAV':1})
+    with pytest.raises(ValueError):db.edit(n,C,{'018-LAV':2},1,t)
+    db.edit(n,C,{'018-LAV':1,'012-TV':1},1,t);assert db.get(n,t)['total']==1400000
+
+def test_concurrent(db):
+    with ThreadPoolExecutor(max_workers=6) as ex:r=list(ex.map(lambda _:db.create(C,{'018-LAV':1})[0],range(12)))
+    assert len(set(r))==12 and sorted(int(n.split('-')[-1]) for n in r)==list(range(1000,1012))
+
+def test_pdf_png(db,tmp_path):
+    n,t=db.create(C,{'018-LAV':1,'012-TV':1});o=db.get(n,t);pdf=pdf_order(o,demo=True);png=png_order(pdf)
+    with fitz.open(stream=pdf,filetype='pdf') as d:assert n in ''.join(p.get_text() for p in d) and '14.000,00' in ''.join(p.get_text() for p in d)
+    assert Image.open(io.BytesIO(png)).width>1000
+    (tmp_path/'preview.pdf').write_bytes(pdf)
+
+def test_cancel(db):
+    n,t=db.create(C,{'012-TV':1});db.transition(n,STATES[5],note='Cliente solicita');assert db.get(n,t)['status']==STATES[5]
+    with pytest.raises(ValueError):db.extend(n,2)
+
+def test_ficha_and_asset(db):
+    b=io.BytesIO();im=io.BytesIO();Image.new('RGB',(20,20),'orange').save(im,'PNG')
+    with zipfile.ZipFile(b,'w') as z:
+        z.writestr('datos.json',json.dumps({'version':1,'datos':{'codigo':'A','nombre':'Test','modelo':'M','caracteristicas':'Inverter','normal':'18.600','oferta':'9.800'},'archivos':{'foto':'archivos/foto.bin'}}));z.writestr('archivos/foto.bin',im.getvalue())
+    p=import_ficha(b.getvalue(),'LAVADORAS');assert p['offer']=='9800' and p['photo'].startswith('data:image/png;base64,');db.save_product(p);put_asset(db,'logo',im.getvalue());assert get_asset(db,'logo')==im.getvalue()
+
+def test_expired_receipt(db):
+    n,t=db.create(C,{'018-LAV':1});db.receipt(n,t,b'%PDF-fake','application/pdf',1)
+    with db.engine.begin() as c:c.execute(update(orders).values(expires=stamp(now()-timedelta(seconds=1))))
+    assert db.get(n,t)['status']==STATES[4]
+    with pytest.raises(ValueError):db.transition(n,STATES[1],980000)
+    db.extend(n,1);db.transition(n,STATES[1],980000);assert db.get(n,t)['status']==STATES[1]
