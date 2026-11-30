@@ -282,7 +282,7 @@ else:
     mode=st.sidebar.radio('HIPER HOUSE',['SOLICITUD DE COMPRA','PANEL ADMINISTRATIVO'])
     if mode=='SOLICITUD DE COMPRA':
         title(mode);d=user_fields('new');cart=cart_ui('new')
-        ready=bool(logo and qr and config('public_url')) or DEMO
+        ready=(config('accept_orders',False) is True and bool(logo and qr and config('public_url'))) or DEMO
         if not ready:st.info('La tienda todavía está en configuración. No se reciben pedidos.')
         if st.button('GENERAR ORDEN DE COMPRA',type='primary',disabled=not cart or not ready,use_container_width=True):
             try:
