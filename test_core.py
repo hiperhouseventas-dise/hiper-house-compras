@@ -62,12 +62,32 @@ def test_ficha_and_asset(db):
         z.writestr('datos.json',json.dumps({'version':1,'datos':{'codigo':'A','nombre':'Test','modelo':'M','caracteristicas':'Inverter','normal':'18.600','oferta':'9.800'},'archivos':{'foto':'archivos/foto.bin'}}));z.writestr('archivos/foto.bin',im.getvalue())
     p=import_ficha(b.getvalue(),'LAVADORAS');assert p['offer']=='9800' and p['photo'].startswith('data:image/png;base64,');db.save_product(p);put_asset(db,'logo',im.getvalue());assert get_asset(db,'logo')==im.getvalue()
 
-def test_expired_receipt(db):
+def test_received_receipt_does_not_expire_while_pending(db):
     n,t=db.create(C,{'018-LAV':1});db.receipt(n,t,b'%PDF-fake','application/pdf',1)
     with db.engine.begin() as c:c.execute(update(orders).values(expires=stamp(now()-timedelta(seconds=1))))
+    o=db.get(n,t)
+    assert o['status']==STATES[0] and o['receipt'] and o['paid']==0
+    with pytest.raises(ValueError):db.receipt(n,t,b'%PDF-other','application/pdf',1)
+    with pytest.raises(ValueError):db.edit(n,C,{'018-LAV':2},1,t)
+    db.transition(n,STATES[1],980000)
+    assert db.get(n,t)['status']==STATES[1]
+
+def test_rejected_receipt_after_deadline_expires(db):
+    n,t=db.create(C,{'018-LAV':1});db.receipt(n,t,b'%PDF-fake','application/pdf',1)
+    with db.engine.begin() as c:c.execute(update(orders).values(expires=stamp(now()-timedelta(seconds=1))))
+    db.reject_receipt(n,'No corresponde al pago')
+    assert db.get(n,t)['status']==STATES[4] and not db.get(n,t)['receipt']
+    with pytest.raises(ValueError):db.receipt(n,t,b'%PDF-other','application/pdf',1)
+    db.extend(n,1)
+    o=db.get(n,t)
+    db.receipt(n,t,b'%PDF-new','application/pdf',o['revision'])
+    assert db.get(n,t)['status']==STATES[0] and db.get(n,t)['receipt']
+
+def test_receipt_cannot_be_uploaded_after_deadline(db):
+    n,t=db.create(C,{'018-LAV':1})
+    with db.engine.begin() as c:c.execute(update(orders).values(expires=stamp(now()-timedelta(seconds=1))))
+    with pytest.raises(ValueError):db.receipt(n,t,b'%PDF-late','application/pdf',1)
     assert db.get(n,t)['status']==STATES[4]
-    with pytest.raises(ValueError):db.transition(n,STATES[1],980000)
-    db.extend(n,1);db.transition(n,STATES[1],980000);assert db.get(n,t)['status']==STATES[1]
 
 @pytest.mark.parametrize('mode,city,address,valid',[
     (DELIVERY[0],'','',True),
