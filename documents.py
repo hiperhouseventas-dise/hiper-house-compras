@@ -30,7 +30,11 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     c=o['customer']
     section('DATOS DEL CLIENTE'); story.extend([p('NOMBRES Y APELLIDOS: '+c['nombre']),p('CARNET DE IDENTIDAD: '+c['ci']+'   |   NUMERO DE CELULAR/WHATSAPP: '+c['celular']),p('CIUDAD: '+c['ciudad'])])
     section('DATOS PARA LA FACTURA');story.append(p('RAZON SOCIAL o NOMBRE: '+c['razon']+'   |   NIT: '+c['nit']))
-    section('INFORMACION PARA EL ENVIO GRATUITO');story.extend([p(c['modalidad'],9,True),p('CIUDAD DEL ENVIO: '+c['destino']+'   |   DIRECCION DE ENTREGA: '+c['direccion'])])
+    section('INFORMACION PARA EL ENVIO GRATUITO');story.append(p(c['modalidad'],9,True))
+    if c['modalidad'].startswith('ENVIO'):
+        delivery_line='CIUDAD DEL ENVIO: '+c['destino']
+        if c['direccion']:delivery_line+='   |   DIRECCION DE ENTREGA: '+c['direccion']
+        story.append(p(delivery_line))
     if c['modalidad'].startswith('ENVIO'):story.append(p('Tiempo de Entrega hasta '+('24 Horas' if c['modalidad'].endswith('TRANSPORTADORA') else '24 - 48 Horas')))
     section('DETALLE DE LA COMPRA')
     rows=[[p(x,9,True,colors.white) for x in ['PRODUCTO / MODELO / CÓDIGO','CANT.','P. UNITARIO','TOTAL']]]
