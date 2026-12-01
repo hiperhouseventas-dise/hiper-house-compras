@@ -3,7 +3,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 from PIL import Image
 import streamlit as st
-from core import STATES, money
+from core import STATES, DELIVERY, money
 
 STYLE = """
 <style>
@@ -108,6 +108,24 @@ STYLE = """
 .st-key-hh_receipt_wa button:hover{filter:brightness(1.08)}
 .st-key-hh_receipt_wa button:active{animation:none!important;transform:translateY(5px)}
 @media(prefers-reduced-motion:reduce){.st-key-hh_receipt_wa button{animation:none!important}}
+
+.st-key-hh_tracking_panel{background:#fff;border:3px solid #20b900;border-radius:22px;padding:14px 12px 18px;box-shadow:0 4px 8px #0001}
+.hh-tracking{text-align:center;font-family:Inter,Arial,sans-serif;color:#252525}
+.hh-tracking .hh-state{width:100%;box-sizing:border-box;margin:7px auto 13px}
+.hh-track-stage{color:#ef710c;font-size:clamp(1rem,3.2vw,1.5rem);font-weight:900;margin:6px 0 12px}
+.hh-track-heading{font-size:clamp(1rem,3vw,1.4rem);font-weight:900;margin:12px 0 8px;text-align:center;color:#222}
+.hh-timeline{text-align:left;margin:0 auto;max-width:540px;padding:4px 10px 6px}
+.hh-track-row{position:relative;display:flex;align-items:flex-start;gap:12px;min-height:52px;padding:0 0 10px;color:#858585}
+.hh-track-row:not(:last-child):after{content:'';position:absolute;width:3px;left:15px;top:31px;bottom:-1px;background:#dedede}
+.hh-track-row.done:not(:last-child):after{background:#24b91c}
+.hh-track-dot{flex:0 0 33px;height:33px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#eee;border:1px solid #ccc;color:#777;font-size:1.12rem;font-weight:900;z-index:1;box-sizing:border-box}
+.hh-track-row.done{color:#147b10}.hh-track-row.done .hh-track-dot{background:linear-gradient(#74e842,#13a500);border-color:#25b919;color:white;box-shadow:0 2px 0 #0b7100}
+.hh-track-row.current{color:#e96700}.hh-track-row.current .hh-track-dot{background:linear-gradient(#ffcc33,#ff7800);border-color:#ff9f00;color:white;box-shadow:0 2px 0 #b84900}
+.hh-track-row.skipped{color:#686868}.hh-track-row.skipped .hh-track-dot{background:#f2f2f2}
+.hh-track-text{font-size:clamp(.83rem,2.3vw,1rem);font-weight:800;line-height:1.25;padding-top:2px}
+.hh-track-text small{display:block;font-weight:500;color:#666;font-size:.78rem;margin-top:4px}
+.hh-delivery-box{text-align:left;border:1px solid #dedede;border-radius:12px;background:#fafafa;padding:12px;margin:5px 0 8px;overflow-wrap:anywhere}
+.hh-delivery-box b{color:#222}.hh-delivery-box div{font-size:.9rem;color:#333;margin:3px 0 7px}
 </style>
 """
 
@@ -146,7 +164,10 @@ def receipt_card(o):
 def whatsapp_contacts(o,demo=False,review=False):
     with st.container(key='hh_confirm_whatsapp'):
         if not review:st.markdown('<div class="hh-pay-help"><b>AVISANOS POR WHATSAPP</b></div>',unsafe_allow_html=True)
-        message=('Hola HIPER HOUSE. He cargado mi comprobante de pago de la orden ' if o.get('receipt') else 'Hola HIPER HOUSE. Deseo consultar mi orden ')+o['number']+'.'
+        if o['status'] in STATES[1:4]:
+            message='Hola HIPER HOUSE. Deseo consultar el seguimiento de mi orden '+o['number']+'.'
+        else:
+            message=('Hola HIPER HOUSE. He cargado mi comprobante de pago de la orden ' if o.get('receipt') else 'Hola HIPER HOUSE. Deseo consultar mi orden ')+o['number']+'.'
         for phone in ('78096999','62409595'):
             if demo:
                 st.button('WHATSAPP — '+phone,key='hh_demo_wa_'+phone,icon=':material/chat:',disabled=True,use_container_width=True)
@@ -163,7 +184,70 @@ def receipt_whatsapp(o,demo=False):
         st.caption('Selecciona el número de WhatsApp.')
         whatsapp_contacts(o,demo,review=True)
 
+
+def tracking_card(o):
+    status=o['status']
+    c=o.get('customer') or {}
+    pickup=c.get('modalidad')==DELIVERY[0]
+    stage=STATES.index(status)
+    if stage==1:
+        heading='¡TU PAGO FUE CONFIRMADO CON EXITO!'
+        subtitle='Gracias por tu compra. Estamos preparando tus productos.'
+        current='EN PREPARACIÓN PARA RECOJO' if pickup else 'EN PROCESO DE ENVIO'
+    elif stage==2:
+        heading='¡TU PEDIDO ESTÁ LISTO PARA RECOGER!' if pickup else '¡TU PEDIDO FUE ENVIADO!'
+        subtitle='Puedes recoger tus productos en nuestra tienda en Oruro.' if pickup else 'Tus productos ya fueron despachados. Gracias por tu compra.'
+        current='LISTO PARA RECOGER' if pickup else 'PRODUCTOS ENVIADOS'
+    else:
+        heading='¡TU COMPRA FUE ENTREGADA CON EXITO!'
+        subtitle='Gracias por elegir HIPER HOUSE.'
+        current='ENTREGADO AL CLIENTE'
+    labels=['ORDEN DE COMPRA GENERADA','COMPROBANTE DE PAGO RECIBIDO','PAGO CONFIRMADO','EN PREPARACIÓN PARA RECOJO' if pickup else 'EN PROCESO DE ENVIO','LISTO PARA RECOGER' if pickup else 'PRODUCTOS ENVIADOS','ENTREGADO AL CLIENTE']
+    active={1:3,2:4,3:5}[stage]
+    rows=[]
+    for idx,label in enumerate(labels):
+        if idx==1 and not o.get('receipt'):
+            label='COMPROBANTE DE PAGO'
+            cls='skipped';mark='—';detail='Sin comprobante adjunto'
+        elif idx<active or (stage==3 and idx==active):
+            cls='done';mark='✓';detail='Completado'
+        elif idx==active:
+            cls='current';mark='›';detail='Estado actual'
+        else:
+            cls='';mark=str(idx+1);detail='Pendiente'
+        rows.append('<div class="hh-track-row '+cls+'"><div class="hh-track-dot">'+mark+'</div><div class="hh-track-text">'+html.escape(label)+'<small>'+detail+'</small></div></div>')
+    fields=[('Modalidad de entrega',c.get('modalidad'))]
+    if pickup:
+        fields.extend([('Dirección de tienda','Calle Bolivar #390 - Entre Av. Brasil y Rajka Bakovic, Oruro'),('Teléfonos','78096999 | 62409595')])
+    else:
+        fields.append(('Ciudad del envío',c.get('destino')))
+        if c.get('direccion'):fields.append(('Dirección de entrega',c['direccion']))
+    fields_html=''.join('<div><b>'+html.escape(k)+':</b> '+html.escape(str(v))+'</div>' for k,v in fields if v)
+    st.markdown(
+        '<div class="hh-tracking"><div class="hh-receipt-check"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M25 50 L43 68 L76 31" fill="none" stroke="white" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/></svg></div>'
+        '<div class="hh-receipt-title">'+html.escape(heading)+'</div><div class="hh-receipt-sub">'+html.escape(subtitle)+'</div>'
+        '<div class="hh-receipt-number">N° DE ORDEN<b>'+html.escape(o['number'])+'</b></div>'
+        '<div class="hh-state hh-green">'+('ENTREGADO AL CLIENTE' if stage==3 else 'PAGADO')+'</div>'
+        +('<div class="hh-track-stage">'+html.escape(current)+'</div>' if stage!=3 else '')+
+        '<div class="hh-track-heading">SEGUIMIENTO DE TU COMPRA</div><div class="hh-timeline">'+''.join(rows)+'</div>'
+        '<div class="hh-track-heading">DATOS DE ENTREGA</div><div class="hh-delivery-box">'+fields_html+'</div></div>',
+        unsafe_allow_html=True)
+    if stage==1 and o.get('paid',0)!=o.get('total',0):
+        st.warning('Tu orden tiene una diferencia de importe pendiente de conciliación. Consulta con HIPER HOUSE antes de realizar otro pago.')
+
+def tracking_whatsapp(o,demo=False):
+    key='hh_tracking_wa_open_'+o['number']
+    with st.container(key='hh_receipt_wa'):
+        if st.button('CONSULTANOS POR WHATSAPP',key='hh_tracking_wa_btn_'+o['number'],icon=':material/chat:',use_container_width=True):
+            st.session_state[key]=not st.session_state.get(key,False)
+    if st.session_state.get(key,False):
+        st.caption('Selecciona el número de WhatsApp.')
+        whatsapp_contacts(o,demo,review=True)
+
 def order_card(o,remaining=None):
+    if o['status'] in STATES[1:4]:
+        tracking_card(o)
+        return
     if receipt_received(o):
         receipt_card(o)
         return
@@ -188,7 +272,7 @@ def live_card(o,fetch=None):
             st.session_state[key]=time.monotonic()
             try:
                 updated=fetch()
-                if any(updated.get(k)!=o.get(k) for k in ('status','revision','expires','receipt')):
+                if any(updated.get(k)!=o.get(k) for k in ('status','revision','expires','receipt','paid','updated')):
                     st.rerun()
             except PermissionError:
                 st.rerun()
@@ -204,6 +288,11 @@ def purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=N
 def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False):
     st.markdown(STYLE,unsafe_allow_html=True)
     if demo:st.warning('VISTA DE PRUEBA — no realizar pagos. No registra órdenes ni comprobantes.')
+    if o['status'] in STATES[1:4]:
+        with st.container(key='hh_tracking_panel'):
+            live_card(o,fetch)
+            tracking_whatsapp(o,demo)
+        return
     reviewing=receipt_received(o)
     if reviewing:
         with st.container(key='hh_receipt_panel'):
