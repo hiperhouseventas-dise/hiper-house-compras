@@ -51,8 +51,11 @@ def user_fields(prefix,old=None):
         DELIVERY[2]:DELIVERY[2]+' (La Transportadora le entrega en su domicilio)  \n:red[Tiempo de Entrega hasta 24 - 48 Horas]'
     }
     d['modalidad']=st.radio('Seleccione una modalidad *',DELIVERY,index=DELIVERY.index(old['modalidad']) if old.get('modalidad') in DELIVERY else None,format_func=lambda x:labels[x],key=prefix+'modalidad') or ''
-    d['destino']=st.text_input('7. CIUDAD DEL ENVIO: *',value=old.get('destino',''),key=prefix+'destino',max_chars=150)
-    d['direccion']=st.text_area('8. DIRECCION DE ENTREGA:',value=old.get('direccion',''),key=prefix+'direccion',max_chars=500)
+    d['destino']=''; d['direccion']=''
+    if d['modalidad'] in (DELIVERY[1],DELIVERY[2]):
+        d['destino']=st.text_input('7. CIUDAD DEL ENVIO: *',value=old.get('destino',''),key=prefix+'destino',max_chars=150)
+        address_label='8. DIRECCION DE ENTREGA: *' if d['modalidad']==DELIVERY[2] else '8. DIRECCION DE ENTREGA: (OPCIONAL)'
+        d['direccion']=st.text_area(address_label,value=old.get('direccion',''),key=prefix+'direccion',max_chars=500)
     return d
 
 def product_img(photo):
