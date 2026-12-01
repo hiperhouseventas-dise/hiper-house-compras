@@ -25,8 +25,9 @@ def drive_backup(cfg,o,pdf,png):
     token=drive_token(cfg); headers={'Authorization':'Bearer '+token}
     data=io.BytesIO()
     with zipfile.ZipFile(data,'w',zipfile.ZIP_DEFLATED) as z:
-        z.writestr('orden.pdf',pdf);z.writestr('orden.png',png);z.writestr('orden.json',json.dumps({k:v for k,v in o.items() if k not in ['token_hash','receipt']},ensure_ascii=False,indent=2))
+        z.writestr('orden.pdf',pdf);z.writestr('orden.png',png);z.writestr('orden.json',json.dumps({k:v for k,v in o.items() if k not in ['token_hash','receipt','guide']},ensure_ascii=False,indent=2))
         if o.get('receipt'):z.writestr('comprobante.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['receipt_mime']],o['receipt'])
+        if o.get('guide'):z.writestr('guia.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['guide_mime']],o['guide'])
     meta={'name':o['number']+'-v'+str(o['revision'])+'.zip','parents':[cfg['folder_id']]}
     import uuid
     b=uuid.uuid4().hex; body=(f'--{b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+json.dumps(meta)+f'\r\n--{b}\r\nContent-Type: application/zip\r\n\r\n').encode()+data.getvalue()+f'\r\n--{b}--\r\n'.encode()
