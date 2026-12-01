@@ -127,6 +127,13 @@ STYLE = """
 .hh-track-text small.hh-track-description{color:#999;font-weight:400;font-size:.78rem;margin-top:3px}
 .hh-delivery-box{text-align:left;border:1px solid #dedede;border-radius:12px;background:#fafafa;padding:12px;margin:5px 0 8px;overflow-wrap:anywhere}
 .hh-delivery-box b{color:#222}.hh-delivery-box div{font-size:.9rem;color:#333;margin:3px 0 7px}
+.hh-logistics{font-family:Inter,Arial,sans-serif;color:#222;border:1px solid #e2e2e2;border-radius:13px;padding:12px;background:#fff;margin:4px 0}
+.hh-logistics-title{text-align:center;color:#ed710c;font-weight:900;font-size:clamp(1rem,3vw,1.4rem);margin-bottom:8px}
+.hh-logistics-field{border-bottom:1px solid #eee;padding:7px 2px;overflow-wrap:anywhere}
+.hh-logistics-field:last-child{border:0}
+.hh-logistics-field small{display:block;color:#888;font-size:.78rem;font-weight:500}
+.hh-logistics-field b{display:block;color:#222;font-size:.95rem;white-space:pre-wrap}
+.st-key-hh_guide_download button{background:linear-gradient(#ffb22b,#ef710c)!important;color:white!important;font-weight:900!important;border:1px solid #e77600!important;border-radius:12px!important}
 </style>
 """
 
@@ -242,6 +249,27 @@ def tracking_card(o):
     if stage==1 and o.get('paid',0)!=o.get('total',0):
         st.warning('Tu orden tiene una diferencia de importe pendiente de conciliación. Consulta con HIPER HOUSE antes de realizar otro pago.')
 
+def logistics_customer(o,demo=False):
+    d=o.get('logistics') or {}
+    pickup=o.get('customer',{}).get('modalidad')==DELIVERY[0]
+    fields=[('FECHA ESTIMADA PARA EL RECOJO','pickup_date'),('HORARIO PARA EL RECOJO','pickup_hours')] if pickup else [('TRANSPORTADORA','carrier'),('NÚMERO DE GUÍA','tracking_number'),('FECHA Y HORA DE DESPACHO','dispatched_at'),('ENTREGA ESTIMADA','estimated_date')]
+    if o['status']==STATES[1]:
+        fields=[(label,k) for label,k in fields if k!='dispatched_at']
+    if o['status']==STATES[3]:
+        fields.append(('FECHA Y HORA DE ENTREGA REAL','delivered_at'))
+    fields.append(('OBSERVACIONES','customer_note'))
+    rendered=''.join('<div class="hh-logistics-field"><small>'+label+'</small><b>'+html.escape(str(d[k]))+'</b></div>' for label,k in fields if d.get(k))
+    if rendered:
+        title='INFORMACIÓN PARA EL RECOJO' if pickup else 'INFORMACIÓN DE TU ENVIO'
+        st.markdown('<div class="hh-logistics"><div class="hh-logistics-title">'+title+'</div>'+rendered+'</div>',unsafe_allow_html=True)
+    if not pickup and o['status'] in STATES[2:4]:
+        with st.container(key='hh_guide_download'):
+            if o.get('guide') and o.get('guide_mime') in ('application/pdf','image/png','image/jpeg'):
+                ext={'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['guide_mime']]
+                st.download_button('DESCARGAR GUÍA DE TRANSPORTE',o['guide'],'guia-'+o['number']+'.'+ext,o['guide_mime'],icon=':material/download:',use_container_width=True,on_click='ignore')
+            elif demo:st.button('DESCARGAR GUÍA DE TRANSPORTE (PRUEBA)',disabled=True,key='guide_demo',use_container_width=True)
+            else:st.caption('La guía de transporte se mostrará cuando HIPER HOUSE la registre.')
+
 def tracking_whatsapp(o,demo=False):
     key='hh_tracking_wa_open_'+o['number']
     with st.container(key='hh_receipt_wa'):
@@ -298,6 +326,7 @@ def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=
     if o['status'] in STATES[1:4]:
         with st.container(key='hh_tracking_panel'):
             live_card(o,fetch)
+            logistics_customer(o,demo)
             tracking_whatsapp(o,demo)
         return
     reviewing=receipt_received(o)
