@@ -28,7 +28,8 @@ def cents(v):
 def digest(s): return hashlib.sha256(s.encode()).hexdigest()
 def dump(x): return json.dumps(x,ensure_ascii=False)
 def effective(row):
-    if row['status']==STATES[0] and now()>=datetime.fromisoformat(row['expires']): return STATES[4]
+    # A receipt can only be stored before expiry by receipt(). Keep it pending until reviewed.
+    if row['status']==STATES[0] and not row.get('receipt') and now()>=datetime.fromisoformat(row['expires']): return STATES[4]
     return row['status']
 def decoded(r):
     if not r: return None
