@@ -4,9 +4,8 @@ import requests
 from PIL import Image
 from core import local, money
 
-def photo_data(data):
-    with Image.open(io.BytesIO(data)) as im:
-        im.thumbnail((420,420)); b=io.BytesIO();im.convert('RGBA').save(b,'PNG');return 'data:image/png;base64,'+base64.b64encode(b.getvalue()).decode()
+from product_images import photo_data
+
 def import_ficha(data,category):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         if sum(x.file_size for x in z.infolist())>160*1024*1024:raise ValueError('Ficha demasiado grande.')
