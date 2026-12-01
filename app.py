@@ -218,13 +218,62 @@ def workbook(rows,sheet):
 
 HEAD=['codigo','categoria','nombre','modelo','descripcion','precio_normal','precio_oferta','imagen_url','disponible','visible']
 def products_admin():
-    st.subheader('PRODUCTOS'); ps=store.catalog(True); codes={p['code']:p for p in ps}
-    choice=st.selectbox('Producto', ['— Nuevo producto —']+list(codes),format_func=lambda x: x if x not in codes else x+' · '+codes[x]['name']);p=codes.get(choice,{})
+    st.markdown('<div class="hh-title">PRODUCTOS E INVENTARIO</div>',unsafe_allow_html=True)
+    ps=store.catalog(True);codes={p['code']:p for p in ps}
+    c1,c2,c3=st.columns(3)
+    c1.metric('Productos registrados',len(ps))
+    c2.metric('Disponibles',sum(bool(p['available']) for p in ps))
+    c3.metric('Agotados',sum(not p['available'] for p in ps))
+    cats=sorted({p['category'] for p in ps})
+    category=st.selectbox('Filtrar categoría',['TODAS']+cats,key='hh_product_filter_cat')
+    availability=st.selectbox('Filtrar disponibilidad',['TODOS','DISPONIBLE','AGOTADO','OCULTO'],key='hh_product_filter_avail')
+    search=st.text_input('Buscar producto por nombre, modelo o código',key='hh_product_search').strip().casefold()
+    matched=[p for p in ps if (category=='TODAS' or p['category']==category) and
+             (availability=='TODOS' or (availability=='DISPONIBLE' and p['available']) or (availability=='AGOTADO' and not p['available']) or (availability=='OCULTO' and not p['visible'])) and
+             search in ' '.join([p['name'],p['model'],p['code']]).casefold()]
+    if matched:
+        st.dataframe([{'Código':p['code'],'Producto':p['name'],'Categoría':p['category'],'Modelo':p['model'],'Normal':money(p['normal']),'Oferta':money(p['offer']),'Disponibilidad':'DISPONIBLE' if p['available'] else 'AGOTADO','Catálogo':'VISIBLE' if p['visible'] else 'OCULTO','Foto':'SÍ' if p.get('photo') else 'NO'} for p in matched],hide_index=True,use_container_width=True)
+    else:st.info('No hay productos que coincidan. Puedes registrar un producto nuevo.')
+    st.divider()
+    choice=st.selectbox('Selecciona un producto para editar o registrar uno nuevo',['— Nuevo producto —']+[p['code'] for p in matched],format_func=lambda x:x if x not in codes else x+' · '+codes[x]['name'],key='hh_product_choice')
+    p=codes.get(choice,{})
+    st.subheader('EDITAR PRODUCTO' if p else 'REGISTRAR PRODUCTO NUEVO')
+    st.caption('Imagen recomendada: PNG de 800 × 800 px con fondo transparente. Se ajusta automáticamente sin deformar el producto.')
+    photo=st.file_uploader('IMAGEN REFERENCIAL DEL PRODUCTO (máx. 10 MB)',type=['png','jpg','jpeg','webp'],key='hh_product_photo_'+choice)
+    prepared=None;photo_error=False
+    if photo:
+        try:
+            prepared=photo_data(photo.getvalue())
+            raw=base64.b64decode(prepared.split(',',1)[1])
+            st.image(raw,width=220,caption='Vista previa del PNG optimizado · 800 × 800 px · '+str(round(len(raw)/1024))+' KB')
+        except ValueError as e:
+            photo_error=True;st.error(str(e))
+    elif p.get('photo'):
+        st.caption('Imagen guardada (se conserva si no cargas otra).')
+        product_img(p['photo'])
     with st.form('product'+choice):
-        code=st.text_input('CÓDIGO DEL PRODUCTO',p.get('code',''),disabled=bool(p));cat=st.text_input('Categoría',p.get('category',''));name=st.text_input('Nombre',p.get('name',''));model=st.text_input('Modelo',p.get('model',''));desc=st.text_area('Descripción corta',p.get('description',''));normal=st.number_input('PRECIO NORMAL (Bs)',min_value=0.0,value=p.get('normal',0)/100,step=1.0);offer=st.number_input('PRECIO DE OFERTA (Bs)',min_value=0.0,value=p.get('offer',0)/100,step=1.0);photo=st.file_uploader('Foto miniatura',type=['png','jpg','jpeg']);avail=st.checkbox('DISPONIBLE (desmarcar para AGOTADO)',bool(p.get('available',1)));visible=st.checkbox('Visible en catálogo',bool(p.get('visible',1)));go=st.form_submit_button('GUARDAR PRODUCTO')
+        code=st.text_input('CÓDIGO DEL PRODUCTO',p.get('code',''),disabled=bool(p))
+        cat=st.text_input('CATEGORÍA',p.get('category','') or (category if category!='TODAS' else ''))
+        name=st.text_input('NOMBRE COMERCIAL',p.get('name',''))
+        model=st.text_input('MODELO',p.get('model',''))
+        desc=st.text_area('DESCRIPCIÓN CORTA',p.get('description',''))
+        normal=st.number_input('PRECIO NORMAL (Bs)',min_value=0.0,value=p.get('normal',0)/100,step=1.0)
+        offer=st.number_input('PRECIO DE OFERTA (Bs)',min_value=0.0,value=p.get('offer',0)/100,step=1.0)
+        avail=st.checkbox('DISPONIBLE (desmarcar para AGOTADO)',bool(p.get('available',1)))
+        visible=st.checkbox('Visible en catálogo',bool(p.get('visible',1)))
+        go=st.form_submit_button('GUARDAR CAMBIOS' if p else 'GUARDAR PRODUCTO NUEVO',use_container_width=True,disabled=photo_error)
     if go:
-        try:store.save_product(dict(code=code,category=cat.upper(),name=name,model=model,description=desc,normal=normal,offer=offer,photo=photo_data(photo.getvalue()) if photo else p.get('photo',''),available=avail,visible=visible));st.success('Producto guardado.');st.rerun()
+        try:
+            if not code.strip() or not cat.strip() or not name.strip() or not model.strip():raise ValueError('Completa código, categoría, nombre y modelo.')
+            if not p and code.strip() in codes:raise ValueError('El código ya existe. Selecciona el producto para editarlo.')
+            store.save_product(dict(code=code,category=cat.strip().upper(),name=name,model=model,description=desc,normal=normal,offer=offer,photo=prepared if prepared is not None else p.get('photo',''),available=avail,visible=visible),create_only=not bool(p))
+            st.session_state['notice']='Producto guardado: '+code.strip()
+            st.rerun()
         except ValueError as e:st.error(str(e))
+    st.divider()
+    st.subheader('IMPORTACIÓN DE PRODUCTOS')
+    overwrite=st.checkbox('Permitir actualizar productos existentes por código al importar',value=False,key='hh_import_overwrite')
+    st.caption('Por defecto, las importaciones no sobrescriben los códigos ya registrados. Revisa los archivos antes de importar.')
     st.download_button('DESCARGAR PLANTILLA EXCEL',workbook([HEAD],'Productos'),'plantilla_productos.xlsx')
     ex=st.file_uploader('Importar Excel (usar plantilla)',type=['xlsx'])
     if ex and st.button('IMPORTAR EXCEL'):
@@ -235,7 +284,8 @@ def products_admin():
                 try:
                     d=dict(zip(HEAD,row));old=codes.get(str(d['codigo']),{});flag=lambda v: str(v).strip().lower() not in ['0','false','no','agotado']
                     url=str(d['imagen_url'] or old.get('photo',''));assert not url or url.startswith(('https://','data:image/png;base64,')),'Imagen debe ser HTTPS.'
-                    store.save_product(dict(code=d['codigo'],category=str(d['categoria']).upper(),name=d['nombre'],model=d['modelo'],description=d['descripcion'] or '',normal=d['precio_normal'],offer=d['precio_oferta'],photo=url,available=flag(d['disponible']),visible=flag(d['visible'])));count+=1
+                    store.save_product(dict(code=d['codigo'],category=str(d['categoria']).upper(),name=d['nombre'],model=d['modelo'],description=d['descripcion'] or '',normal=d['precio_normal'],offer=d['precio_oferta'],photo=url,available=flag(d['disponible']),visible=flag(d['visible'])),create_only=not overwrite);count+=1
+                except ValueError as e:errors.append(f'Fila {n}: {e}')
                 except Exception:errors.append(f'Fila {n}: datos inválidos')
             st.success(f'{count} productos importados.');[st.warning(e) for e in errors]
         except Exception:st.error('No se pudo importar. Verifica la plantilla y los datos.')
@@ -244,7 +294,7 @@ def products_admin():
     zs=st.file_uploader('Fichas editables ZIP',type=['zip'],accept_multiple_files=True);cat=st.text_input('Categoría para estas fichas')
     if st.button('IMPORTAR FICHAS',disabled=not zs or not cat):
         for z in zs:
-            try:store.save_product(import_ficha(z.getvalue(),cat.upper()));st.success(z.name+' importado')
+            try:store.save_product(import_ficha(z.getvalue(),cat.upper()),create_only=not overwrite);st.success(z.name+' importado')
             except Exception:st.error(z.name+': no se pudo importar. Revisa los precios y campos.')
 
     cfg=config('catalog_drive')
@@ -259,7 +309,7 @@ def products_admin():
             chosen=st.multiselect('Seleccionar fichas',list(options),format_func=lambda fid:options[fid]['name']);group=st.text_input('Categoría de las fichas seleccionadas',key='drive_cat')
             if st.button('IMPORTAR SELECCIÓN DE DRIVE',disabled=not chosen or not group):
                 for fid in chosen:
-                    try:store.save_product(import_ficha(read_ficha(dict(cfg),fid),group.upper()));st.success(options[fid]['name']+' importado')
+                    try:store.save_product(import_ficha(read_ficha(dict(cfg),fid),group.upper()),create_only=not overwrite);st.success(options[fid]['name']+' importado')
                     except Exception:st.error(options[fid]['name']+': error de importación.')
 
 def logistics_admin(o):
