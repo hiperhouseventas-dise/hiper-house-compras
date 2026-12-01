@@ -149,3 +149,31 @@ def test_pickup_logistics(db):
     assert 'carrier' not in o['logistics'] and o['guide'] is None
     db.transition(n,STATES[2])
     assert not db.get(n,t)['logistics'].get('dispatched_at')
+
+
+def test_product_png_snapshot(db):
+    import base64
+    from product_images import photo_data, PREFIX
+    image=Image.new('RGBA',(400,700),(20,80,200,255))
+    b=io.BytesIO();image.save(b,'PNG')
+    photo=photo_data(b.getvalue())
+    with Image.open(io.BytesIO(base64.b64decode(photo[len(PREFIX):]))) as im:
+        assert im.size==(800,800) and im.mode=='RGBA'
+        assert im.getpixel((0,0))[3]==0
+        assert im.getpixel((400,400))[3]==255
+    p=dict(code='PHOTO-TEST',category='LAVADORAS',name='Producto con foto',model='M',normal=5000,offer=4000,photo=photo)
+    db.save_product(p,create_only=True)
+    with pytest.raises(ValueError):db.save_product(dict(p,name='Duplicado'),create_only=True)
+    n,t=db.create(C,{'PHOTO-TEST':1})
+    o=db.get(n,t)
+    assert o['items'][0]['category']=='LAVADORAS'
+    snapshot=o['items'][0]['photo']
+    with Image.open(io.BytesIO(base64.b64decode(snapshot[len(PREFIX):]))) as im:
+        assert im.size==(180,180)
+    db.save_product(dict(p,photo='',offer=3900))
+    assert db.get(n,t)['items'][0]['photo']==snapshot
+    assert db.get(n,t)['total']==400000
+
+def test_product_invalid_image():
+    from product_images import photo_data
+    with pytest.raises(ValueError):photo_data(b'not an image')
