@@ -12,7 +12,7 @@ FIELDS=['nombre','ci','celular','ciudad','razon','nit','modalidad','destino','di
 M=MetaData()
 products=Table('products',M,Column('code',String(80),primary_key=True),Column('category',String(120),nullable=False),Column('name',Text,nullable=False),Column('model',Text,nullable=False),Column('description',Text,nullable=False),Column('normal',Integer,nullable=False),Column('offer',Integer,nullable=False),Column('photo',Text,nullable=False),Column('available',Integer,nullable=False),Column('visible',Integer,nullable=False))
 counter=Table('counter',M,Column('id',Integer,primary_key=True),Column('value',Integer,nullable=False))
-orders=Table('orders',M,Column('number',String(80),primary_key=True),Column('token_hash',String(64),unique=True,nullable=False),Column('created',String(40),nullable=False),Column('expires',String(40),nullable=False),Column('updated',String(40),nullable=False),Column('status',String(100),nullable=False),Column('revision',Integer,nullable=False),Column('customer',Text,nullable=False),Column('items',Text,nullable=False),Column('total',Integer,nullable=False),Column('paid',Integer,nullable=False),Column('receipt',LargeBinary),Column('receipt_mime',String(80)),Column('receipt_revision',Integer))
+orders=Table('orders',M,Column('number',String(80),primary_key=True),Column('token_hash',String(64),unique=True,nullable=False),Column('created',String(40),nullable=False),Column('expires',String(40),nullable=False),Column('updated',String(40),nullable=False),Column('status',String(100),nullable=False),Column('revision',Integer,nullable=False),Column('customer',Text,nullable=False),Column('items',Text,nullable=False),Column('total',Integer,nullable=False),Column('paid',Integer,nullable=False),Column('receipt',LargeBinary),Column('receipt_mime',String(80)),Column('receipt_revision',Integer),Column('logistics',Text,nullable=False,server_default='{}'),Column('guide',LargeBinary),Column('guide_mime',String(80)))
 history=Table('history',M,Column('id',Integer,primary_key=True,autoincrement=True),Column('number',String(80),nullable=False),Column('time',String(40),nullable=False),Column('actor',String(80),nullable=False),Column('event',String(120),nullable=False),Column('snapshot',Text,nullable=False))
 
 def now(): return datetime.now(timezone.utc)
@@ -31,9 +31,14 @@ def effective(row):
     # A receipt can only be stored before expiry by receipt(). Keep it pending until reviewed.
     if row['status']==STATES[0] and not row.get('receipt') and now()>=datetime.fromisoformat(row['expires']): return STATES[4]
     return row['status']
-def decoded(r):
+def decoded(r,admin=False):
     if not r: return None
-    d=dict(r);d['customer']=json.loads(d['customer']);d['items']=json.loads(d['items']);d['status']=effective(d);return d
+    d=dict(r);d['customer']=json.loads(d['customer']);d['items']=json.loads(d['items']);d['status']=effective(d);d['logistics']=json.loads(d.get('logistics') or '{}')
+    if not admin:
+        d['logistics'].pop('internal_note',None)
+        if d['status'] not in STATES[1:4]:
+            d['logistics']={};d['guide']=None;d['guide_mime']=None
+    return d
 
 def clean_customer(d):
     out={k:str(d.get(k,'')).strip()[:500] for k in FIELDS}
@@ -86,7 +91,7 @@ class Store:
         if total>2_000_000_000:raise ValueError('Importe máximo superado.')
         return result,total
     def _log(self,c,d,actor,event):
-        snapshot={k:v for k,v in d.items() if k not in ['receipt','token_hash']}
+        snapshot={k:v for k,v in d.items() if k not in ['receipt','token_hash','guide']}
         c.execute(insert(history).values(number=d['number'],time=stamp(),actor=actor,event=event,snapshot=dump(snapshot)))
     def create(self,customer,cart):
         customer=clean_customer(customer); token=secrets.token_urlsafe(32)
@@ -106,9 +111,9 @@ class Store:
         if not r: raise PermissionError('Orden no encontrada o acceso no autorizado.')
         return dict(r)
     def get(self,number,token=None,admin=False):
-        with self.engine.connect() as c: return decoded(self._get(c,number,token,admin))
+        with self.engine.connect() as c: return decoded(self._get(c,number,token,admin),admin=admin)
     def list(self):
-        with self.engine.connect() as c: return [decoded(r) for r in c.execute(select(orders).order_by(orders.c.created.desc())).mappings()]
+        with self.engine.connect() as c: return [decoded(r,admin=True) for r in c.execute(select(orders).order_by(orders.c.created.desc())).mappings()]
     def events(self,number):
         with self.engine.connect() as c: return [dict(r) for r in c.execute(select(history).where(history.c.number==number).order_by(history.c.id)).mappings()]
     def _write(self,c,raw,values,actor,event):
@@ -136,6 +141,29 @@ class Store:
             if effective(r)!=STATES[0] or revision!=r['revision']: raise ValueError('Orden vencida o modificada; consulta la versión vigente.')
             if r['receipt']: raise ValueError('Ya existe un comprobante pendiente de revisión.')
             self._write(c,r,dict(receipt=data,receipt_mime=mime,receipt_revision=revision),'Cliente','Comprobante recibido')
+    def save_logistics(self,number,fields,guide=None,mime=None,remove=False,expected_updated=None):
+        with self.engine.begin() as c:
+            r=self._get(c,number,admin=True,lock=True)
+            if effective(r) not in STATES[1:4]: raise ValueError('Los datos logísticos se registran después de confirmar el pago.')
+            if expected_updated is not None and r['updated']!=expected_updated: raise ValueError('La orden cambió. Recarga antes de guardar.')
+            pickup=json.loads(r['customer'])['modalidad']==DELIVERY[0]
+            keys=['pickup_date','pickup_hours','customer_note','internal_note','delivered_at'] if pickup else ['carrier','tracking_number','dispatched_at','estimated_date','customer_note','internal_note','delivered_at']
+            d={k:str(fields.get(k,'')).strip()[:1500] for k in keys}
+            for k in ['pickup_date','estimated_date','dispatched_at','delivered_at']:
+                if d.get(k):
+                    fmt='%d/%m/%Y %H:%M' if k in ('dispatched_at','delivered_at') else '%d/%m/%Y'
+                    try:datetime.strptime(d[k],fmt)
+                    except ValueError:raise ValueError('Fecha inválida. Usa DD/MM/AAAA y, cuando corresponda, HH:MM.')
+            if d.get('delivered_at') and effective(r)!=STATES[3]:raise ValueError('Registra la entrega real después de marcar la orden como entregada.')
+            values={'logistics':dump(d)}
+            if pickup or remove:
+                values.update(guide=None,guide_mime=None)
+            elif guide is not None:
+                if not guide or len(guide)>10*1024*1024:raise ValueError('La guía debe pesar como máximo 10 MB.')
+                if not ((mime=='application/pdf' and guide.startswith(b'%PDF-')) or (mime=='image/png' and guide.startswith(b'\x89PNG\r\n\x1a\n')) or (mime=='image/jpeg' and guide.startswith(b'\xff\xd8\xff'))):raise ValueError('Guía inválida. Usa PDF, PNG o JPG.')
+                values.update(guide=guide,guide_mime=mime)
+            self._write(c,r,values,'Administrador','Datos logísticos actualizados')
+
     def transition(self,number,target,paid=None,note=''):
         with self.engine.begin() as c:
             r=self._get(c,number,admin=True,lock=True); s=effective(r)
@@ -144,7 +172,11 @@ class Store:
             p=r['paid'] if paid is None else paid
             if target in [STATES[1],STATES[2]] and p!=r['total']: raise ValueError('Verifica y concilia el importe antes de continuar.')
             if target==STATES[5] and r['paid'] and not note.strip(): raise ValueError('Registra motivo y tratamiento del pago.')
-            self._write(c,r,dict(status=target,paid=p,revision=r['revision']+1),'Administrador','Estado: '+target+(' | '+note if note else ''))
+            d=json.loads(r.get('logistics') or '{}')
+            if target==STATES[2] and json.loads(r['customer'])['modalidad']!=DELIVERY[0] and not d.get('dispatched_at'):
+                d['dispatched_at']=now().astimezone(TZ).strftime('%d/%m/%Y %H:%M')
+            if target==STATES[3]:d['delivered_at']=now().astimezone(TZ).strftime('%d/%m/%Y %H:%M')
+            self._write(c,r,dict(status=target,paid=p,revision=r['revision']+1,logistics=dump(d)),'Administrador','Estado: '+target+(' | '+note if note else ''))
     def reconcile(self,number,paid,note):
         if not note.strip(): raise ValueError('Indica el motivo de la conciliación.')
         with self.engine.begin() as c:
