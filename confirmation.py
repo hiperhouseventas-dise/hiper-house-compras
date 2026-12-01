@@ -198,7 +198,7 @@ def tracking_card(o):
     elif stage==2:
         heading='¡TU PEDIDO ESTÁ LISTO PARA RECOGER!' if pickup else '¡TU PEDIDO FUE ENVIADO!'
         subtitle='Puedes recoger tus productos en nuestra tienda en Oruro.' if pickup else 'Tus productos ya fueron despachados. Gracias por tu compra.'
-        current='LISTO PARA RECOGER' if pickup else 'PRODUCTOS ENVIADOS'
+        current='LISTO PARA RECOGER' if pickup else 'TUS PRODUCTOS HAN SIDO ENVIADOS'
     else:
         heading='¡TU COMPRA FUE ENTREGADA CON EXITO!'
         subtitle='Gracias por elegir HIPER HOUSE.'
