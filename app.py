@@ -5,6 +5,7 @@ from openpyxl import Workbook, load_workbook
 from core import Store, STATES, DELIVERY, money, local, cents, get_asset, put_asset
 from documents import pdf_order,png_order
 from confirmation import purchase_screen
+from dashboard import dashboard
 from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,list_fichas,read_ficha
 
 st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
@@ -295,7 +296,9 @@ def orders_admin():
         d=o['customer']
         for i in o['items']:rr.append([o['number'],local(o['created']),local(o['expires']),o['status'],o['revision'],*[d[k] for k in ['nombre','ci','celular','ciudad','razon','nit','modalidad','destino','direccion']],i['code'],i['model'],i['name'],i['qty'],i['offer']/100,i['subtotal']/100,o['total']/100,o['paid']/100])
     st.download_button('EXPORTAR ÓRDENES A EXCEL',workbook(rr,'Órdenes'),'ordenes_hiper_house.xlsx')
-    filt=st.selectbox('Filtrar estado',['TODOS']+STATES);query=st.text_input('Buscar orden, nombre o celular').lower();rows=[o for o in rows if (filt=='TODOS' or o['status']==filt) and query in (o['number']+' '+o['customer']['nombre']+' '+o['customer']['celular']).lower()]
+    filt=st.selectbox('Filtrar estado',['TODOS','PAGO EN VERIFICACIÓN']+STATES,key='hh_orders_filter')
+    query=st.text_input('Buscar orden, nombre o celular',key='hh_orders_search').lower()
+    rows=[o for o in rows if (filt=='TODOS' or (filt=='PAGO EN VERIFICACIÓN' and o['status']==STATES[0] and o.get('receipt')) or o['status']==filt) and query in (o['number']+' '+o['customer']['nombre']+' '+o['customer']['celular']).lower()]
     if not rows:st.info('No hay órdenes que coincidan.');return
     by={o['number']:o for o in rows};n=st.selectbox('Selecciona orden',list(by),format_func=lambda n:n+' · '+by[n]['customer']['nombre']);o=by[n];show_order(o,admin=True);s=o['status']
     if o.get('receipt'):st.download_button('VER COMPROBANTE RECIBIDO',o['receipt'],'comprobante.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['receipt_mime']],o['receipt_mime']);st.caption('Comprobante recibido para versión '+str(o['receipt_revision']))
@@ -431,6 +434,11 @@ def login():
             st.error('Acceso denegado.')
     return False
 
+def go_orders(filter_value='TODOS'):
+    st.session_state['hh_admin_section']='Órdenes'
+    st.session_state['hh_orders_filter']=filter_value
+    st.session_state['hh_orders_search']=''
+
 notice=st.session_state.pop('notice',None)
 if notice:st.warning(notice)
 n=st.query_params.get('orden');token=st.query_params.get('acceso')
@@ -457,8 +465,9 @@ else:
         title(mode)
         if login():
             if st.sidebar.button('CERRAR SESIÓN'):st.session_state.pop('admin',None);st.rerun()
-            section=st.sidebar.radio('Administración',['Órdenes','Productos','Configuración','Orden de prueba','Confirmación de prueba','Seguimiento de prueba'])
-            if section=='Órdenes':orders_admin()
+            section=st.sidebar.radio('Administración',['Resumen general','Órdenes','Productos','Configuración','Orden de prueba','Confirmación de prueba','Seguimiento de prueba'],key='hh_admin_section')
+            if section=='Resumen general':dashboard(store,go_orders)
+            elif section=='Órdenes':orders_admin()
             elif section=='Productos':products_admin()
             elif section=='Orden de prueba':order_preview_admin()
             elif section=='Confirmación de prueba':order_preview_admin(confirmation=True)
