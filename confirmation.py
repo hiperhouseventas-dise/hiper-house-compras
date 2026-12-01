@@ -124,6 +124,7 @@ STYLE = """
 .hh-track-row.skipped{color:#686868}.hh-track-row.skipped .hh-track-dot{background:#f2f2f2}
 .hh-track-text{font-size:clamp(.83rem,2.3vw,1rem);font-weight:800;line-height:1.25;padding-top:2px}
 .hh-track-text small{display:block;font-weight:500;color:#666;font-size:.78rem;margin-top:4px}
+.hh-track-text small.hh-track-description{color:#999;font-weight:400;font-size:.78rem;margin-top:3px}
 .hh-delivery-box{text-align:left;border:1px solid #dedede;border-radius:12px;background:#fafafa;padding:12px;margin:5px 0 8px;overflow-wrap:anywhere}
 .hh-delivery-box b{color:#222}.hh-delivery-box div{font-size:.9rem;color:#333;margin:3px 0 7px}
 </style>
@@ -202,7 +203,7 @@ def tracking_card(o):
         heading='¡TU COMPRA FUE ENTREGADA CON EXITO!'
         subtitle='Gracias por elegir HIPER HOUSE.'
         current='ENTREGADO AL CLIENTE'
-    labels=['ORDEN DE COMPRA GENERADA','COMPROBANTE DE PAGO RECIBIDO','PAGO CONFIRMADO','EN PREPARACIÓN PARA RECOJO' if pickup else 'EN PROCESO DE ENVIO','LISTO PARA RECOGER' if pickup else 'PRODUCTOS ENVIADOS','ENTREGADO AL CLIENTE']
+    labels=['ORDEN DE COMPRA GENERADA','COMPROBANTE DE PAGO RECIBIDO','PAGO CONFIRMADO','EN PREPARACIÓN PARA RECOJO' if pickup else 'EN PROCESO DE ENVIO','LISTO PARA RECOGER' if pickup else 'TUS PRODUCTOS HAN SIDO ENVIADOS','ENTREGADO AL CLIENTE']
     active={1:3,2:4,3:5}[stage]
     rows=[]
     for idx,label in enumerate(labels):
@@ -215,7 +216,13 @@ def tracking_card(o):
             cls='current';mark='›';detail='Estado actual'
         else:
             cls='';mark=str(idx+1);detail='Pendiente'
-        rows.append('<div class="hh-track-row '+cls+'"><div class="hh-track-dot">'+mark+'</div><div class="hh-track-text">'+html.escape(label)+'<small>'+detail+'</small></div></div>')
+        description=''
+        if not pickup and idx==3 and stage>=1:
+            description='Estamos preparando tus productos para el envío'
+        elif not pickup and idx==4 and stage>=2:
+            description='Tus productos ya están camino a tu ciudad'
+        description_html='<small class="hh-track-description">'+html.escape(description)+'</small>' if description else ''
+        rows.append('<div class="hh-track-row '+cls+'"><div class="hh-track-dot">'+mark+'</div><div class="hh-track-text">'+html.escape(label)+description_html+'<small>'+detail+'</small></div></div>')
     fields=[('Modalidad de entrega',c.get('modalidad'))]
     if pickup:
         fields.extend([('Dirección de tienda','Calle Bolivar #390 - Entre Av. Brasil y Rajka Bakovic, Oruro'),('Teléfonos','78096999 | 62409595')])
