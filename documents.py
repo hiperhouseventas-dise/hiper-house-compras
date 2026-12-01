@@ -43,7 +43,11 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     t=Table(rows,colWidths=[width-216,48,84,84],repeatRows=1,hAlign='LEFT');t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),ORANGE),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#f4f4f4')]),('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,1),(-1,-1),.35,colors.HexColor('#dddddd'))]));story.append(t)
     total=Table([[p('SUBTOTAL',9,True),p(money(o['total']))],[p('ENVÍO GRATUITO',9,True),p(money(0))],[p('TOTAL A PAGAR',14,True,colors.white),p(money(o['total']),16,True,colors.white)]],colWidths=[width-165,165]);total.setStyle(TableStyle([('BACKGROUND',(0,2),(-1,2),ORANGE),('VALIGN',(0,0),(-1,-1),'MIDDLE')]));story.extend([Spacer(1,8),total])
     if o['paid']:story.append(p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid'])))
-    if qr and status==STATES[0] and not o.get('receipt'):
+    if demo and status==STATES[0] and not o.get('receipt'):
+        qr_demo=Table([[p('ESPACIO PARA QR BANCARIO\nNO VÁLIDO PARA PAGOS',9,True,GRAY)]],colWidths=[100],rowHeights=[100],hAlign='LEFT')
+        qr_demo.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#f5f5f5')),('BOX',(0,0),(-1,-1),1,GRAY),('VALIGN',(0,0),(-1,-1),'MIDDLE')]))
+        story.extend([Spacer(1,8),KeepTogether([p('INSTRUCCIONES DE PAGO',11,True),qr_demo,p('Documento de prueba: no realizar pagos. En una orden real se mostrará el QR bancario y las instrucciones para cargar el comprobante.')])])
+    elif qr and status==STATES[0] and not o.get('receipt'):
         story.extend([Spacer(1,8),KeepTogether([p('INSTRUCCIONES DE PAGO',11,True),image(qr,100,100),p('Realiza el pago por el importe indicado y carga tu comprobante en el enlace privado de la orden.')])])
     elif status==STATES[0]:story.append(p('Comprobante en revisión.' if o.get('receipt') else 'QR bancario pendiente de configuración. No realizar pagos con este ejemplo.',9,True))
     def frame(cv,d):
