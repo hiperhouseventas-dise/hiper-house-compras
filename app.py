@@ -6,6 +6,7 @@ from core import Store, STATES, DELIVERY, money, local, cents, get_asset, put_as
 from documents import pdf_order,png_order
 from confirmation import purchase_screen
 from dashboard import dashboard
+from order_management import orders_list
 from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,list_fichas,read_ficha
 
 st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
@@ -292,48 +293,53 @@ def logistics_admin(o):
             except ValueError as e:st.error(str(e))
 
 def orders_admin():
-    rows=store.list();st.subheader('ÓRDENES DE COMPRA');st.metric('Órdenes registradas',len(rows));st.metric('Importe confirmado',money(sum(o['paid'] for o in rows if o['status']!=STATES[5])))
-    hdr=['Orden','Registro','Vencimiento','Estado','Versión','Cliente','CI','Celular','Ciudad','Razón social','NIT','Modalidad','Destino','Dirección','Código','Modelo','Producto','Cantidad','Precio unitario Bs','Subtotal Bs','Total orden Bs','Pagado Bs']
-    rr=[hdr]
-    for o in rows:
-        d=o['customer']
-        for i in o['items']:rr.append([o['number'],local(o['created']),local(o['expires']),o['status'],o['revision'],*[d[k] for k in ['nombre','ci','celular','ciudad','razon','nit','modalidad','destino','direccion']],i['code'],i['model'],i['name'],i['qty'],i['offer']/100,i['subtotal']/100,o['total']/100,o['paid']/100])
-    st.download_button('EXPORTAR ÓRDENES A EXCEL',workbook(rr,'Órdenes'),'ordenes_hiper_house.xlsx')
-    filt=st.selectbox('Filtrar estado',['TODOS','PAGO EN VERIFICACIÓN']+STATES,key='hh_orders_filter')
-    query=st.text_input('Buscar orden, nombre o celular',key='hh_orders_search').lower()
-    rows=[o for o in rows if (filt=='TODOS' or (filt=='PAGO EN VERIFICACIÓN' and o['status']==STATES[0] and o.get('receipt')) or o['status']==filt) and query in (o['number']+' '+o['customer']['nombre']+' '+o['customer']['celular']).lower()]
-    if not rows:st.info('No hay órdenes que coincidan.');return
-    by={o['number']:o for o in rows};n=st.selectbox('Selecciona orden',list(by),format_func=lambda n:n+' · '+by[n]['customer']['nombre']);o=by[n];show_order(o,admin=True);s=o['status']
-    if o.get('receipt'):st.download_button('VER COMPROBANTE RECIBIDO',o['receipt'],'comprobante.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['receipt_mime']],o['receipt_mime']);st.caption('Comprobante recibido para versión '+str(o['receipt_revision']))
+    n=orders_list(store)
+    if not n:return
+    o=store.get(n,admin=True);s=o['status']
+    prefix='hh_ord_'+n+'_'+str(o['revision'])+'_'
+    st.divider()
+    st.subheader('DETALLE DE LA ORDEN')
+    d=o['customer']
+    with st.expander('DATOS DEL CLIENTE Y ENTREGA',expanded=True):
+        for k,label in [('nombre','Cliente'),('ci','Carnet'),('celular','Celular'),('ciudad','Ciudad'),('razon','Razón social'),('nit','NIT'),('modalidad','Modalidad'),('destino','Destino'),('direccion','Dirección')]:
+            if d.get(k):st.text(label+': '+str(d[k]))
+    show_order(o,admin=True)
+    if o.get('receipt'):
+        with st.expander('COMPROBANTE DE PAGO RECIBIDO',expanded=s==STATES[0]):
+            st.caption('Comprobante recibido para versión '+str(o['receipt_revision']))
+            if o['receipt_mime'] in ('image/png','image/jpeg'):
+                try:st.image(o['receipt'],use_container_width=True)
+                except Exception:st.caption('No se pudo visualizar la imagen. Descarga el archivo para revisarlo.')
+            st.download_button('DESCARGAR COMPROBANTE RECIBIDO',o['receipt'],'comprobante.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['receipt_mime']],o['receipt_mime'],key=prefix+'receipt')
     if s in [STATES[0],STATES[4]]:
-        hours=st.number_input('Horas adicionales',min_value=0.25,max_value=8760.0,value=2.0,step=0.25)
-        if st.button('AMPLIAR / REACTIVAR'):
+        hours=st.number_input('Horas adicionales',min_value=0.25,max_value=8760.0,value=2.0,step=0.25,key=prefix+'hours')
+        if st.button('AMPLIAR / REACTIVAR',key=prefix+'extend'):
             try:store.extend(n,hours);side_effect('Validez ampliada',store.get(n,admin=True));st.rerun()
             except ValueError as e:st.error(str(e))
     if s==STATES[0]:
-        paid=st.number_input('Importe verificado (Bs)',min_value=0.0,value=o['total']/100)
-        if st.button('CONFIRMAR PAGO'):
+        paid=st.number_input('Importe verificado (Bs)',min_value=0.0,value=o['total']/100,key=prefix+'paid')
+        if st.button('CONFIRMAR PAGO',key=prefix+'confirm_payment'):
             try:store.transition(n,STATES[1],cents(paid));side_effect('Pago confirmado',store.get(n,admin=True));st.rerun()
             except ValueError as e:st.error(str(e))
         if o.get('receipt'):
-            reason=st.text_input('Motivo de rechazo del comprobante')
-            if st.button('RECHAZAR COMPROBANTE',disabled=not reason):store.reject_receipt(n,reason);side_effect('Comprobante rechazado',store.get(n,admin=True));st.rerun()
+            reason=st.text_input('Motivo de rechazo del comprobante',key=prefix+'reject_reason')
+            if st.button('RECHAZAR COMPROBANTE',disabled=not reason,key=prefix+'reject'):store.reject_receipt(n,reason);side_effect('Comprobante rechazado',store.get(n,admin=True));st.rerun()
     if s in STATES[1:4]:logistics_admin(o)
     if s==STATES[1]:
         st.write('Diferencia por conciliar: '+money(o['total']-o['paid']))
-        pay=st.number_input('Importe total recibido tras conciliación',min_value=0.0,value=o['paid']/100);note=st.text_input('Motivo / pago adicional / devolución')
-        if st.button('REGISTRAR CONCILIACIÓN',disabled=not note):store.reconcile(n,cents(pay),note);st.rerun()
+        pay=st.number_input('Importe total recibido tras conciliación',min_value=0.0,value=o['paid']/100,key=prefix+'reconcile_amount');note=st.text_input('Motivo / pago adicional / devolución',key=prefix+'reconcile_note')
+        if st.button('REGISTRAR CONCILIACIÓN',disabled=not note,key=prefix+'reconcile'):store.reconcile(n,cents(pay),note);st.rerun()
         pickup=o['customer']['modalidad']==DELIVERY[0]
-        if st.button('MARCAR LISTO PARA RECOGER' if pickup else 'MARCAR PAGADO | ENVIADO'):
+        if st.button('MARCAR LISTO PARA RECOGER' if pickup else 'MARCAR PAGADO | ENVIADO',key=prefix+'ship'):
             try:store.transition(n,STATES[2]);side_effect('Pedido listo para recoger' if pickup else 'Pedido enviado',store.get(n,admin=True));st.rerun()
             except ValueError as e:st.error(str(e))
-    if s==STATES[2] and st.button('MARCAR ENTREGADO AL CLIENTE'):store.transition(n,STATES[3]);side_effect('Pedido entregado',store.get(n,admin=True));st.rerun()
+    if s==STATES[2] and st.button('MARCAR ENTREGADO AL CLIENTE',key=prefix+'deliver'):store.transition(n,STATES[3]);side_effect('Pedido entregado',store.get(n,admin=True));st.rerun()
     if s in [STATES[0],STATES[1],STATES[4]]:
         with st.expander('MODIFICAR ORDEN'):edit_ui(o,admin=True)
         with st.expander('ANULAR ORDEN'):
-            note=st.text_input('Motivo de anulación y devolución si corresponde');confirm=st.checkbox('Confirmo la anulación')
-            if st.button('ANULAR',disabled=not note or not confirm):store.transition(n,STATES[5],note=note);side_effect('Orden anulada',store.get(n,admin=True));st.rerun()
-    if config('drive') and st.button('REINTENTAR RESPALDO DRIVE'):
+            note=st.text_input('Motivo de anulación y devolución si corresponde',key=prefix+'cancel_note');confirm=st.checkbox('Confirmo la anulación',key=prefix+'cancel_confirmation')
+            if st.button('ANULAR',disabled=not note or not confirm,key=prefix+'cancel'):store.transition(n,STATES[5],note=note);side_effect('Orden anulada',store.get(n,admin=True));st.rerun()
+    if config('drive') and st.button('REINTENTAR RESPALDO DRIVE',key=prefix+'backup'):
         try:drive_backup(dict(config('drive')),o,*docs(o));st.success('Respaldo enviado a Drive.')
         except Exception:st.error('No se pudo guardar en Drive.')
     with st.expander('HISTORIAL'):
@@ -441,6 +447,9 @@ def go_orders(filter_value='TODOS'):
     st.session_state['hh_admin_section']='Órdenes'
     st.session_state['hh_orders_filter']=filter_value
     st.session_state['hh_orders_search']=''
+    st.session_state['hh_orders_period']='TODAS LAS FECHAS'
+    st.session_state['hh_orders_demo']=False
+    st.session_state['hh_orders_selection_real']=''
 
 notice=st.session_state.pop('notice',None)
 if notice:st.warning(notice)
