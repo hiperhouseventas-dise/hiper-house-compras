@@ -68,3 +68,36 @@ def test_expired_receipt(db):
     assert db.get(n,t)['status']==STATES[4]
     with pytest.raises(ValueError):db.transition(n,STATES[1],980000)
     db.extend(n,1);db.transition(n,STATES[1],980000);assert db.get(n,t)['status']==STATES[1]
+
+@pytest.mark.parametrize('mode,city,address,valid',[
+    (DELIVERY[0],'','',True),
+    (DELIVERY[0],'La Paz','Dirección anterior',True),
+    (DELIVERY[1],'','',False),
+    (DELIVERY[1],'Cochabamba','',True),
+    (DELIVERY[1],'Cochabamba','Av. Ejemplo',True),
+    (DELIVERY[2],'','Av. Ejemplo',False),
+    (DELIVERY[2],'Cochabamba',' ',False),
+    (DELIVERY[2],'Cochabamba','Av. Ejemplo',True),
+    ('','','',False),
+])
+def test_delivery_requirements(db,mode,city,address,valid):
+    customer=dict(C,modalidad=mode,destino=city,direccion=address)
+    if not valid:
+        with pytest.raises(ValueError):db.create(customer,{'018-LAV':1})
+        return
+    n,t=db.create(customer,{'018-LAV':1});o=db.get(n,t)
+    assert o['customer']['destino']==('' if mode==DELIVERY[0] else city)
+    assert o['customer']['direccion']==('' if mode==DELIVERY[0] else address)
+    with fitz.open(stream=pdf_order(o,demo=True),filetype='pdf') as doc:
+        txt=''.join(page.get_text() for page in doc)
+        assert ('CIUDAD DEL ENVIO:' in txt)==(mode!=DELIVERY[0])
+        assert ('DIRECCION DE ENTREGA:' in txt)==(mode!=DELIVERY[0] and bool(address))
+
+def test_edit_delivery(db):
+    n,t=db.create(dict(C,modalidad=DELIVERY[2],destino='La Paz',direccion='Av. Ejemplo'),{'018-LAV':1})
+    before=db.get(n,t)
+    with pytest.raises(ValueError):db.edit(n,dict(C,modalidad=DELIVERY[2],destino='La Paz',direccion=''),{'018-LAV':1},1,t)
+    db.edit(n,dict(C,modalidad=DELIVERY[0],destino='La Paz',direccion='Av. Ejemplo'),{'018-LAV':1},1,t)
+    after=db.get(n,t)
+    assert after['customer']['destino']==after['customer']['direccion']==''
+    assert after['number']==before['number'] and after['expires']==before['expires']
