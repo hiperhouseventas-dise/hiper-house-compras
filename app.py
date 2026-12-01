@@ -7,6 +7,7 @@ from documents import pdf_order,png_order
 from confirmation import purchase_screen
 from dashboard import dashboard
 from order_management import orders_list
+from payments import payments_admin, payment_controls
 from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,list_fichas,read_ficha
 
 st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
@@ -316,14 +317,7 @@ def orders_admin():
         if st.button('AMPLIAR / REACTIVAR',key=prefix+'extend'):
             try:store.extend(n,hours);side_effect('Validez ampliada',store.get(n,admin=True));st.rerun()
             except ValueError as e:st.error(str(e))
-    if s==STATES[0]:
-        paid=st.number_input('Importe verificado (Bs)',min_value=0.0,value=o['total']/100,key=prefix+'paid')
-        if st.button('CONFIRMAR PAGO',key=prefix+'confirm_payment'):
-            try:store.transition(n,STATES[1],cents(paid));side_effect('Pago confirmado',store.get(n,admin=True));st.rerun()
-            except ValueError as e:st.error(str(e))
-        if o.get('receipt'):
-            reason=st.text_input('Motivo de rechazo del comprobante',key=prefix+'reject_reason')
-            if st.button('RECHAZAR COMPROBANTE',disabled=not reason,key=prefix+'reject'):store.reject_receipt(n,reason);side_effect('Comprobante rechazado',store.get(n,admin=True));st.rerun()
+    if s==STATES[0]:payment_controls(o,store,side_effect,prefix+'payment_'+o['updated']+'_',allow_without_receipt=True)
     if s in STATES[1:4]:logistics_admin(o)
     if s==STATES[1]:
         st.write('Diferencia por conciliar: '+money(o['total']-o['paid']))
@@ -444,6 +438,12 @@ def login():
     return False
 
 def go_orders(filter_value='TODOS'):
+    if filter_value=='PAGO EN VERIFICACIÓN':
+        st.session_state['hh_admin_section']='Verificación de pagos'
+        st.session_state['hh_pay_demo']=False
+        st.session_state['hh_pay_search']=''
+        st.session_state['hh_pay_select']=''
+        return
     st.session_state['hh_admin_section']='Órdenes'
     st.session_state['hh_orders_filter']=filter_value
     st.session_state['hh_orders_search']=''
@@ -477,9 +477,10 @@ else:
         title(mode)
         if login():
             if st.sidebar.button('CERRAR SESIÓN'):st.session_state.pop('admin',None);st.rerun()
-            section=st.sidebar.radio('Administración',['Resumen general','Órdenes','Productos','Configuración','Orden de prueba','Confirmación de prueba','Seguimiento de prueba'],key='hh_admin_section')
+            section=st.sidebar.radio('Administración',['Resumen general','Órdenes','Verificación de pagos','Productos','Configuración','Orden de prueba','Confirmación de prueba','Seguimiento de prueba'],key='hh_admin_section')
             if section=='Resumen general':dashboard(store,go_orders)
             elif section=='Órdenes':orders_admin()
+            elif section=='Verificación de pagos':payments_admin(store,side_effect)
             elif section=='Productos':products_admin()
             elif section=='Orden de prueba':order_preview_admin()
             elif section=='Confirmación de prueba':order_preview_admin(confirmation=True)
