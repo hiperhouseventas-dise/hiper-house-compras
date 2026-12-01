@@ -172,9 +172,10 @@ class Store:
                 values.update(guide=guide,guide_mime=mime)
             self._write(c,r,values,'Administrador','Datos logísticos actualizados')
 
-    def transition(self,number,target,paid=None,note=''):
+    def transition(self,number,target,paid=None,note='',expected_updated=None):
         with self.engine.begin() as c:
             r=self._get(c,number,admin=True,lock=True); s=effective(r)
+            if expected_updated is not None and r['updated']!=expected_updated:raise ValueError('La orden cambió. Recarga y revisa los datos vigentes.')
             allowed={STATES[0]:[STATES[1],STATES[5]],STATES[1]:[STATES[2],STATES[5]],STATES[2]:[STATES[3]],STATES[3]:[],STATES[4]:[STATES[5]],STATES[5]:[]}
             if target not in allowed[s]: raise ValueError('Cambio de estado no permitido.')
             p=r['paid'] if paid is None else paid
@@ -191,10 +192,11 @@ class Store:
             r=self._get(c,number,admin=True,lock=True)
             if effective(r)!=STATES[1]: raise ValueError('Solo para órdenes pagadas en preparación.')
             self._write(c,r,dict(paid=paid),'Administrador','Conciliación: '+note)
-    def reject_receipt(self,number,note):
+    def reject_receipt(self,number,note,expected_updated=None):
         if not note.strip(): raise ValueError('Indica el motivo.')
         with self.engine.begin() as c:
             r=self._get(c,number,admin=True,lock=True)
+            if expected_updated is not None and r['updated']!=expected_updated:raise ValueError('La orden cambió. Recarga y revisa el comprobante vigente.')
             if effective(r)!=STATES[0] or not r['receipt']: raise ValueError('No hay comprobante pendiente.')
             self._write(c,r,dict(receipt=None,receipt_mime=None,receipt_revision=None),'Administrador','Comprobante rechazado: '+note)
 
