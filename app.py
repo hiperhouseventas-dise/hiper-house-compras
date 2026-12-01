@@ -44,7 +44,7 @@ def user_fields(prefix,old=None):
     for k,l in [('nombre','1. NOMBRES Y APELLIDOS: *'),('ci','2. CARNET DE IDENTIDAD: *'),('celular','3. NUMERO DE CELULAR/WHATSAPP: *'),('ciudad','4. CIUDAD: *')]:d[k]=st.text_input(l,value=old.get(k,''),key=prefix+k,max_chars=150)
     st.subheader('DATOS PARA LA FACTURA')
     for k,l in [('razon','5. RAZON SOCIAL o NOMBRE:'),('nit','6. NIT:')]:d[k]=st.text_input(l,value=old.get(k,''),key=prefix+k,max_chars=150)
-    st.subheader('INFORMACION PARA EL ENVIO **:underline[GRATUITO]**')
+    st.markdown('<h3>INFORMACION PARA EL ENVIO <strong style="font-weight:900;text-decoration:underline;text-underline-offset:3px">GRATUITO</strong></h3>', unsafe_allow_html=True)
     labels={
         DELIVERY[0]:DELIVERY[0],
         DELIVERY[1]:DELIVERY[1]+' (El Cliente recoge en la Transportadora)  \n:red[Tiempo de Entrega hasta 24 Horas]',
