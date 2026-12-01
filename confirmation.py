@@ -1,4 +1,5 @@
 import html, time, math, io
+from urllib.parse import quote
 from datetime import datetime, timezone
 from PIL import Image
 import streamlit as st
@@ -6,11 +7,11 @@ from core import STATES, money
 
 STYLE = """
 <style>
-.hh-confirmation{font-family:Inter,Arial,sans-serif;background:#fff;color:#242424;border:3px solid #ff8a00;border-radius:22px;box-shadow:0 5px 0 #dc4900,inset 0 2px 4px #ffe59d;padding:12px 10px 15px;text-align:center;margin:3px 0 10px}
-.hh-confirm-number{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.35rem .8rem;margin:0 0 8px}
+.hh-confirmation{font-family:Inter,Arial,sans-serif;background:#fff;color:#242424;border:3px solid #ff8a00;border-radius:22px;box-shadow:0 5px 0 #dc4900,inset 0 2px 4px #ffe59d;padding:10px 10px 12px;text-align:center;margin:2px 0 6px}
+.hh-confirm-number{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.35rem .8rem;margin:0 0 5px}
 .hh-confirm-number span{font-size:clamp(.82rem,2vw,1.05rem);font-weight:900}
 .hh-confirm-number b{color:#ee5100;font-size:clamp(1.35rem,5vw,2.6rem);font-weight:900;overflow-wrap:anywhere}
-.hh-state{margin:3px auto 13px;width:fit-content;max-width:100%;box-sizing:border-box;border-radius:36px;padding:.55rem 1.15rem;font-size:clamp(1.02rem,3.6vw,2.15rem);font-weight:900;line-height:1.13;color:#fff;text-shadow:0 2px 1px #733600;box-shadow:0 5px 0 #c43b00,0 9px 12px #0002,inset 0 2px 3px #fff9;border:2px solid #ffc300;background:linear-gradient(180deg,#ffe444,#ff9300 20%,#ff7100 54%,#f44700)}
+.hh-state{margin:3px auto 10px;width:fit-content;max-width:100%;box-sizing:border-box;border-radius:36px;padding:.55rem 1.15rem;font-size:clamp(1.02rem,3.6vw,2.15rem);font-weight:900;line-height:1.13;color:#fff;text-shadow:0 2px 1px #733600;box-shadow:0 5px 0 #c43b00,0 9px 12px #0002,inset 0 2px 3px #fff9;border:2px solid #ffc300;background:linear-gradient(180deg,#ffe444,#ff9300 20%,#ff7100 54%,#f44700)}
 .hh-state.hh-green{background:linear-gradient(#9bff57,#36d800 30%,#129700);border-color:#78f622;box-shadow:0 5px 0 #086600,0 9px 12px #0002;text-shadow:0 2px 1px #145400}
 .hh-state.hh-red{background:linear-gradient(#ff8686,#e42323 35%,#b70000);border-color:#ff8585;box-shadow:0 5px 0 #880000,0 9px 12px #0002;text-shadow:0 2px 1px #660000}
 .hh-confirm-label{font-size:clamp(.9rem,2.4vw,1.25rem);font-weight:800;margin-top:5px}
@@ -19,11 +20,11 @@ STYLE = """
 .hh-clock:after{content:'‹'}
 .hh-confirm-note{font-size:clamp(.78rem,2vw,1rem);font-weight:800;font-style:italic;line-height:1.35;border-top:1px solid #ffe4b6;padding-top:9px}
 .hh-pay-title{font-family:Inter,Arial,sans-serif;text-align:center;font-size:clamp(1.35rem,4vw,2.1rem);font-weight:900;line-height:1.15;color:#111;margin:5px 0 7px}
-.hh-pay-total{font-family:Inter,Arial,sans-serif;width:fit-content;max-width:100%;box-sizing:border-box;margin:0 auto 12px;padding:.45rem 1.3rem;border-radius:40px;background:linear-gradient(#ffe442,#ff9900 22%,#ff6600 57%,#ef3400);border:3px solid #ffc300;box-shadow:0 6px 0 #ba2600,0 9px 10px #0002,inset 0 2px 4px #fff9;color:white;font-size:clamp(1.7rem,6vw,3.6rem);font-weight:900;text-shadow:0 2px 2px #952800;text-align:center;overflow-wrap:anywhere}
+.hh-pay-total{font-family:Inter,Arial,sans-serif;width:fit-content;max-width:100%;box-sizing:border-box;margin:0 auto 8px;padding:.45rem 1.3rem;border-radius:40px;background:linear-gradient(#ffe442,#ff9900 22%,#ff6600 57%,#ef3400);border:3px solid #ffc300;box-shadow:0 6px 0 #ba2600,0 9px 10px #0002,inset 0 2px 4px #fff9;color:white;font-size:clamp(1.7rem,6vw,3.6rem);font-weight:900;text-shadow:0 2px 2px #952800;text-align:center;overflow-wrap:anywhere}
 .hh-success-fallback{border:3px solid #28c500;border-radius:18px;padding:1rem .5rem;text-align:center;color:#156d00;font-family:Inter,Arial,sans-serif;font-weight:900;font-size:clamp(1.05rem,3.5vw,1.65rem)}
 .hh-demo-qr{height:145px;width:145px;margin:0 auto;border:1px solid #ccc;border-radius:12px;background:#f2f2f2;display:flex;align-items:center;justify-content:center;text-align:center;color:#555;font-weight:800}
 .hh-pay-help{text-align:center;font-size:.95rem;color:#333}
-.st-key-hh_confirm_pdf,.st-key-hh_confirm_png,.st-key-hh_confirm_upload{padding:3px 2px 10px}
+.st-key-hh_confirm_pdf,.st-key-hh_confirm_png,.st-key-hh_confirm_upload{padding:2px 2px 7px}
 .st-key-hh_confirm_pdf button,.st-key-hh_confirm_png button,.st-key-hh_confirm_upload button{
     --hh-depth:#bc3300;--hh-glow:#ffca00;
     background:linear-gradient(180deg,#ffe448 0%,#ff9c00 18%,#ff7000 55%,#ef3900 100%)!important;
@@ -49,6 +50,36 @@ STYLE = """
 @media(prefers-reduced-motion:reduce){
     .st-key-hh_confirm_pdf button,.st-key-hh_confirm_png button,.st-key-hh_confirm_upload button{animation:none!important;transition:none!important}
 }
+
+/* Compact layout only inside the confirmation screen. */
+.st-key-hh_confirmation_screen[data-testid="stVerticalBlock"],
+.st-key-hh_confirmation_screen > [data-testid="stVerticalBlock"]{gap:.65rem!important}
+.st-key-hh_confirmation_screen [data-testid="stDivider"] hr{margin:.35rem 0!important}
+.st-key-hh_confirm_pdf button p strong,.st-key-hh_confirm_png button p strong{
+    display:block;font-weight:900!important;line-height:1.2!important
+}
+.st-key-hh_confirm_pdf button,.st-key-hh_confirm_png button{min-height:4.1rem;gap:.65rem;align-items:center}
+.st-key-hh_confirm_pdf button [data-testid="stIconMaterial"],
+.st-key-hh_confirm_png button [data-testid="stIconMaterial"],
+.st-key-hh_confirm_upload button [data-testid="stIconMaterial"]{
+    font-size:clamp(1.65rem,5vw,2.25rem)!important;
+    width:auto!important;height:auto!important;line-height:1!important;flex-shrink:0!important
+}
+.st-key-hh_confirm_pdf button svg,.st-key-hh_confirm_png button svg,.st-key-hh_confirm_upload button svg{
+    width:2rem!important;height:2rem!important;flex-shrink:0!important
+}
+.st-key-hh_confirm_pdf button [data-testid="stIconMaterial"],
+.st-key-hh_confirm_png button [data-testid="stIconMaterial"]{
+    border-right:1px solid currentColor;padding-right:.65rem
+}
+.st-key-hh_confirm_whatsapp a,.st-key-hh_confirm_whatsapp button{
+    border:1px solid #148d47!important;border-radius:12px!important;background:linear-gradient(#29d86c,#159b50)!important;
+    color:#fff!important;font-family:Inter,Arial,sans-serif!important;font-weight:800!important;
+    min-height:2.7rem;box-shadow:0 3px 0 #0b7338
+}
+.st-key-hh_confirm_whatsapp a p,.st-key-hh_confirm_whatsapp button p{font-weight:800!important;color:#fff!important}
+.st-key-hh_confirm_whatsapp a:hover{filter:brightness(1.07)}
+.st-key-hh_confirm_whatsapp button:disabled{opacity:.7;cursor:not-allowed}
 </style>
 """
 
@@ -101,15 +132,19 @@ def live_card(o,fetch=None):
     order_card(o,remaining)
 
 def purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False):
+    with st.container(key='hh_confirmation_screen'):
+        _purchase_screen(o,pdf,png,header_image,bank_qr,fetch,submit,demo)
+
+def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False):
     st.markdown(STYLE,unsafe_allow_html=True)
     if demo:st.warning('VISTA DE PRUEBA — no realizar pagos. No registra órdenes ni comprobantes.')
     if o['status']==STATES[0]:banner(header_image)
     live_card(o,fetch)
     st.markdown('<div class="hh-pay-title">TOTAL A PAGAR</div><div class="hh-pay-total">'+html.escape(money(o['total']))+'</div>',unsafe_allow_html=True)
     with st.container(key='hh_confirm_pdf'):
-        st.download_button('PRESIONA AQUI PARA DESCARGAR TU ORDEN DE COMPRA EN PDF',pdf,o['number']+'.pdf','application/pdf',key='hh_pdf_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
+        st.download_button('**PRESIONA AQUI PARA DESCARGAR TU** ORDEN DE COMPRA EN PDF',pdf,o['number']+'.pdf','application/pdf',key='hh_pdf_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
     with st.container(key='hh_confirm_png'):
-        st.download_button('PRESIONA AQUI PARA DESCARGAR TU ORDEN DE COMPRA EN IMAGEN PNG',png,o['number']+'.png','image/png',key='hh_png_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
+        st.download_button('**PRESIONA AQUI PARA DESCARGAR TU** ORDEN DE COMPRA EN IMAGEN PNG',png,o['number']+'.png','image/png',key='hh_png_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
     if o['status']==STATES[0] and not o.get('receipt') and seconds_remaining(o['expires'])>0:
         st.divider()
         st.markdown('<div class="hh-pay-title">REALIZA TU PAGO</div>',unsafe_allow_html=True)
@@ -135,5 +170,14 @@ def purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=N
                 except (ValueError,PermissionError) as e:st.error(str(e))
     elif o.get('receipt') and o['status']==STATES[0]:
         st.success('Tu comprobante fue recibido. HIPER HOUSE verificará el pago.')
+    with st.container(key='hh_confirm_whatsapp'):
+        st.markdown('<div class="hh-pay-help"><b>AVISANOS POR WHATSAPP</b></div>',unsafe_allow_html=True)
+        message=('Hola HIPER HOUSE. He cargado mi comprobante de pago de la orden ' if o.get('receipt') else 'Hola HIPER HOUSE. Deseo consultar mi orden ')+o['number']+'.'
+        for phone in ('78096999','62409595'):
+            if demo:
+                st.button('WHATSAPP — '+phone,key='hh_demo_wa_'+phone,icon=':material/chat:',disabled=True,use_container_width=True)
+            else:
+                st.link_button('WHATSAPP — '+phone,'https://wa.me/591'+phone+'?text='+quote(message),icon=':material/chat:',use_container_width=True)
+        if demo:st.caption('Accesos de demostración: no envían mensajes.')
     with st.expander('VER ORDEN DE COMPRA',expanded=False):
         st.image(png,use_container_width=True)
