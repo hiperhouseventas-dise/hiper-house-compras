@@ -255,6 +255,38 @@ def products_admin():
                     try:store.save_product(import_ficha(read_ficha(dict(cfg),fid),group.upper()));st.success(options[fid]['name']+' importado')
                     except Exception:st.error(options[fid]['name']+': error de importación.')
 
+def logistics_admin(o):
+    d=o.get('logistics') or {};n=o['number'];pickup=o['customer']['modalidad']==DELIVERY[0]
+    with st.expander('DATOS LOGÍSTICOS DE LA ORDEN',expanded=True):
+        st.caption(o['customer']['modalidad']+' · Fechas y horas de Bolivia')
+        if o.get('guide') and not pickup:
+            st.download_button('DESCARGAR GUÍA ACTUAL',o['guide'],'guia.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['guide_mime']],o['guide_mime'],key='admin_guide_'+n)
+        with st.form('logistics_'+n+'_'+o['updated']):
+            values={}
+            if pickup:
+                values['pickup_date']=st.text_input('Fecha estimada para el recojo',value=d.get('pickup_date',''),placeholder='DD/MM/AAAA')
+                values['pickup_hours']=st.text_input('Horario disponible para el recojo',value=d.get('pickup_hours',''))
+                up=None;remove=False
+            else:
+                values['carrier']=st.text_input('Nombre de la transportadora',value=d.get('carrier',''))
+                values['tracking_number']=st.text_input('Número de guía',value=d.get('tracking_number',''))
+                values['dispatched_at']=st.text_input('Fecha y hora de despacho',value=d.get('dispatched_at',''),placeholder='DD/MM/AAAA HH:MM')
+                values['estimated_date']=st.text_input('Fecha estimada de entrega',value=d.get('estimated_date',''),placeholder='DD/MM/AAAA')
+                up=st.file_uploader('Cargar guía de transporte (máx. 10 MB)',type=['jpg','jpeg','png','pdf'])
+                remove=st.checkbox('Retirar guía actual',disabled=not o.get('guide'))
+            if o['status']==STATES[3]:
+                values['delivered_at']=st.text_input('Fecha y hora de entrega real',value=d.get('delivered_at',''),placeholder='DD/MM/AAAA HH:MM')
+            values['customer_note']=st.text_area('OBSERVACIONES PARA EL CLIENTE',value=d.get('customer_note',''),max_chars=1500)
+            values['internal_note']=st.text_area('OBSERVACIONES INTERNAS (PRIVADAS)',value=d.get('internal_note',''),max_chars=1500)
+            saved=st.form_submit_button('GUARDAR DATOS LOGÍSTICOS',use_container_width=True)
+        if saved:
+            try:
+                if up and remove:raise ValueError('Selecciona reemplazar o retirar la guía, no ambos.')
+                store.save_logistics(n,values,guide=up.getvalue() if up else None,mime=up.type if up else None,remove=remove,expected_updated=o['updated'])
+                st.session_state['notice']='Datos logísticos guardados.'
+                st.rerun()
+            except ValueError as e:st.error(str(e))
+
 def orders_admin():
     rows=store.list();st.subheader('ÓRDENES DE COMPRA');st.metric('Órdenes registradas',len(rows));st.metric('Importe confirmado',money(sum(o['paid'] for o in rows if o['status']!=STATES[5])))
     hdr=['Orden','Registro','Vencimiento','Estado','Versión','Cliente','CI','Celular','Ciudad','Razón social','NIT','Modalidad','Destino','Dirección','Código','Modelo','Producto','Cantidad','Precio unitario Bs','Subtotal Bs','Total orden Bs','Pagado Bs']
@@ -280,6 +312,7 @@ def orders_admin():
         if o.get('receipt'):
             reason=st.text_input('Motivo de rechazo del comprobante')
             if st.button('RECHAZAR COMPROBANTE',disabled=not reason):store.reject_receipt(n,reason);side_effect('Comprobante rechazado',store.get(n,admin=True));st.rerun()
+    if s in STATES[1:4]:logistics_admin(o)
     if s==STATES[1]:
         st.write('Diferencia por conciliar: '+money(o['total']-o['paid']))
         pay=st.number_input('Importe total recibido tras conciliación',min_value=0.0,value=o['paid']/100);note=st.text_input('Motivo / pago adicional / devolución')
@@ -346,6 +379,11 @@ def order_preview_admin(confirmation=False,tracking=False):
         o['status']=st.radio('Estado de seguimiento de prueba',choices,index=1,format_func=lambda v:labels[choices.index(v)],key='preview_tracking_status_v2')
         o['paid']=o['total']
         o['receipt']=True
+        if mode==DELIVERY[0]:
+            o['logistics']=dict(pickup_date='02/12/2026',pickup_hours='09:00 a 18:00 (ejemplo)',customer_note='Presenta tu número de orden al recoger tus productos.')
+        else:
+            o['logistics']=dict(carrier='TRANSPORTADORA DE PRUEBA',tracking_number='00012345',dispatched_at='01/12/2026 15:30' if o['status']!=STATES[1] else '',estimated_date='02/12/2026',customer_note='Datos ficticios para la vista de prueba.')
+        if o['status']==STATES[3]:o['logistics']['delivered_at']='02/12/2026 12:00'
         purchase_screen(o,None,None,demo=True)
         return
     pdf=pdf_order(o,logo=logo,qr=None,demo=True)
