@@ -2,11 +2,12 @@
 import html, io, json, re, unicodedata
 from datetime import datetime, timedelta
 import streamlit as st
-from sqlalchemy import select
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
-from core import orders, effective, STATES, DELIVERY, TZ, now, stamp, local, money
+from core import effective, STATES, DELIVERY, TZ, now, stamp, local, money
 
 REVIEW='PAGO EN VERIFICACIÓN'
 FILTERS=['TODOS',REVIEW]+STATES
@@ -21,9 +22,12 @@ def display_status(o):
 
 def read_rows(store):
     # Only fetch text and numbers for the list; load documents for the selected order.
-    q=select(orders.c.number,orders.c.created,orders.c.expires,orders.c.updated,orders.c.status,
-             orders.c.revision,orders.c.customer,orders.c.items,orders.c.total,orders.c.paid,
-             orders.c.receipt.is_not(None).label('receipt')).order_by(orders.c.created.desc())
+    # Static SQL avoids mixing cached SQLAlchemy metadata with reloaded modules.
+    q=text("""SELECT number, created, expires, updated, status, revision,
+                     customer, items, total, paid,
+                     (receipt IS NOT NULL) AS receipt
+              FROM orders
+              ORDER BY created DESC""")
     with store.engine.connect() as c:
         result=[]
         for row in c.execute(q).mappings():
@@ -107,7 +111,11 @@ def orders_list(store):
     </style><div class="hh-orders-header">GESTIÓN DE ÓRDENES DE COMPRA</div>''',unsafe_allow_html=True)
     demo=st.toggle('Vista de prueba (datos ficticios, solo consulta)',key='hh_orders_demo')
     if demo:st.warning('DEMOSTRACIÓN: estas órdenes no existen en la base de datos. No se guardan ni exportan.')
-    rows=preview_rows() if demo else read_rows(store)
+    try:
+        rows=preview_rows() if demo else read_rows(store)
+    except SQLAlchemyError:
+        st.error('No se pudo consultar las órdenes. No se ha modificado ningún registro. Actualiza la página o utiliza la vista de prueba.')
+        return None
     st.caption('Consulta por fecha de registro en hora de Bolivia. Estado actualizado al cargar la página.')
     filt=st.selectbox('Filtrar estado',FILTERS,key='hh_orders_filter')
     query=st.text_input('Buscar por N° de orden, nombre, carnet o celular',key='hh_orders_search',placeholder='Escribe para buscar')
