@@ -249,7 +249,7 @@ def tracking_card(o):
     if stage==1 and o.get('paid',0)!=o.get('total',0):
         st.warning('Tu orden tiene una diferencia de importe pendiente de conciliación. Consulta con HIPER HOUSE antes de realizar otro pago.')
 
-def logistics_customer(o,demo=False):
+def logistics_customer(o,demo=False,shipping_banner=None):
     d=o.get('logistics') or {}
     pickup=o.get('customer',{}).get('modalidad')==DELIVERY[0]
     fields=[('FECHA ESTIMADA PARA EL RECOJO','pickup_date'),('HORARIO PARA EL RECOJO','pickup_hours')] if pickup else [('TRANSPORTADORA','carrier'),('NÚMERO DE GUÍA','tracking_number'),('FECHA Y HORA DE DESPACHO','dispatched_at'),('ENTREGA ESTIMADA','estimated_date')]
@@ -259,9 +259,19 @@ def logistics_customer(o,demo=False):
         fields.append(('FECHA Y HORA DE ENTREGA REAL','delivered_at'))
     fields.append(('OBSERVACIONES','customer_note'))
     rendered=''.join('<div class="hh-logistics-field"><small>'+label+'</small><b>'+html.escape(str(d[k]))+'</b></div>' for label,k in fields if d.get(k))
+    show_shipping_banner=not pickup and o['status'] in STATES[2:4] and bool(shipping_banner)
+    banner_shown=False
+    if show_shipping_banner:
+        try:
+            with Image.open(io.BytesIO(shipping_banner)) as im:
+                st.image(im.copy(),use_container_width=True)
+            banner_shown=True
+        except Exception:
+            pass
     if rendered:
         title='INFORMACIÓN PARA EL RECOJO' if pickup else 'INFORMACIÓN DE TU ENVIO'
-        st.markdown('<div class="hh-logistics"><div class="hh-logistics-title">'+title+'</div>'+rendered+'</div>',unsafe_allow_html=True)
+        heading='' if banner_shown else '<div class="hh-logistics-title">'+title+'</div>'
+        st.markdown('<div class="hh-logistics">'+heading+rendered+'</div>',unsafe_allow_html=True)
     if not pickup and o['status'] in STATES[2:4]:
         with st.container(key='hh_guide_download'):
             if o.get('guide') and o.get('guide_mime') in ('application/pdf','image/png','image/jpeg'):
@@ -316,17 +326,17 @@ def live_card(o,fetch=None):
                 pass
     order_card(o,remaining)
 
-def purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False):
+def purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False,shipping_banner=None):
     with st.container(key='hh_confirmation_screen'):
-        _purchase_screen(o,pdf,png,header_image,bank_qr,fetch,submit,demo)
+        _purchase_screen(o,pdf,png,header_image,bank_qr,fetch,submit,demo,shipping_banner)
 
-def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False):
+def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False,shipping_banner=None):
     st.markdown(STYLE,unsafe_allow_html=True)
     if demo:st.warning('VISTA DE PRUEBA — no realizar pagos. No registra órdenes ni comprobantes.')
     if o['status'] in STATES[1:4]:
         with st.container(key='hh_tracking_panel'):
             live_card(o,fetch)
-            logistics_customer(o,demo)
+            logistics_customer(o,demo,shipping_banner)
             tracking_whatsapp(o,demo)
         return
     reviewing=receipt_received(o)
