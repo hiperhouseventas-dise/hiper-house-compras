@@ -1,11 +1,12 @@
 import io, html, base64
+from datetime import datetime, timedelta
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, Flowable
 from PIL import Image as PILImage
 import fitz
-from core import money, local, STATES, DELIVERY
+from core import money, local, STATES, DELIVERY, TZ
 
 ORANGE=colors.HexColor('#f26308')
 BLACK=colors.HexColor('#101010')
@@ -73,7 +74,12 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     meta=table([[p('<b>N° Orden:</b> <font color="#f26308"><b>'+esc(o['number'])+'</b></font>',10,markup=True)],
                 [p('<b>Fecha y hora:</b> <font color="#f26308"><b>'+esc(local(o['created']))+'</b></font>',9,markup=True)],
                 [p('<b>Estado:</b> <b>'+state_html+'</b>',9,markup=True)]],[rightw],[('BACKGROUND',(0,0),(-1,-1),LIGHT),('LINEBELOW',(0,0),(-1,-2),3,colors.white)])
-    right=[meta,Spacer(1,3),p('Vencimiento vigente: '+local(o['expires'])+' (hora Bolivia)',7.3),p('Versión: '+str(o['revision']),7.3)]
+    expiry=datetime.fromisoformat(o['expires'])
+    original_expiry=datetime.fromisoformat(o['created'])+timedelta(hours=2)
+    expiry_label='VALIDO POR 2 HORAS HASTA:' if expiry==original_expiry else 'VALIDEZ AMPLIADA HASTA:'
+    expiry_text=expiry.astimezone(TZ).strftime('%d/%m/%Y | %H:%M Hrs.')
+    red=colors.HexColor('#d00000')
+    right=[meta,Spacer(1,3),p(expiry_label,8.5,True,red),p(expiry_text,8.5,False,red),p('Versión: '+str(o['revision']),7.3)]
     header=table([[left,'',right]],[leftw,8,rightw],[('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0),('VALIGN',(0,0),(-1,-1),'TOP')])
     story.extend([header,Spacer(1,7)])
     if demo:story.extend([p('DEMOSTRACIÓN — SIN VALIDEZ COMERCIAL',8,True,ORANGE,1),Spacer(1,4)])
