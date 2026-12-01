@@ -63,7 +63,7 @@ def pdf_order(o,logo=None,qr=None,demo=False):
         t.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'MIDDLE'),('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),3),('BOTTOMPADDING',(0,0),(-1,-1),3)]+list(extra)))
         return t
     def section(name,rows):
-        t=table([[p(k,10,True),p(':',10,True,align=1),p(v,10)] for k,v in rows],[width*.33,14,width*.67-14],[('BACKGROUND',(0,0),(0,-1),LIGHT),('BOX',(0,0),(-1,-1),.55,LINE),('LINEBELOW',(0,0),(-1,-2),.45,LINE),('LINEAFTER',(0,0),(0,-1),.5,colors.white)])
+        t=table([[p(k,10,True),p('' if k.endswith(':') else ':',10,True,align=1,markup=True),p(v,10)] for k,v in rows],[width*.33,14,width*.67-14],[('BACKGROUND',(0,0),(0,-1),LIGHT),('BOX',(0,0),(-1,-1),.55,LINE),('LINEBELOW',(0,0),(-1,-2),.45,LINE),('LINEAFTER',(0,0),(0,-1),.5,colors.white)])
         story.extend([KeepTogether([SectionBar(name,width),t]),Spacer(1,8)])
     status=o['status']
     sc='#a87900' if status==STATES[0] else '#c82121' if status in STATES[4:] else '#148a39'
