@@ -121,3 +121,31 @@ def test_edit_delivery(db):
     after=db.get(n,t)
     assert after['customer']['destino']==after['customer']['direccion']==''
     assert after['number']==before['number'] and after['expires']==before['expires']
+
+
+def test_logistics_privacy_and_delivery(db):
+    n,t=db.create(dict(C,modalidad=DELIVERY[1],destino='Cochabamba'),{'018-LAV':1})
+    with pytest.raises(ValueError):db.save_logistics(n,{'carrier':'Prueba'})
+    db.transition(n,STATES[1],980000)
+    db.save_logistics(n,{'carrier':'Prueba','tracking_number':'123','estimated_date':'02/12/2026','customer_note':'Retiro en oficina','internal_note':'Solo administración'},guide=b'%PDF-test',mime='application/pdf')
+    a=db.get(n,admin=True);o=db.get(n,t)
+    assert a['logistics']['internal_note']=='Solo administración'
+    assert 'internal_note' not in o['logistics'] and o['logistics']['tracking_number']=='123'
+    assert a['guide']==b'%PDF-test'
+    with pytest.raises(PermissionError):db.get(n,'invalid')
+    with pytest.raises(ValueError):db.save_logistics(n,{'estimated_date':'99/99/2026'})
+    with pytest.raises(ValueError):db.save_logistics(n,{},guide=b'invalid',mime='application/pdf')
+    db.transition(n,STATES[2])
+    assert db.get(n,t)['logistics']['dispatched_at']
+    db.transition(n,STATES[3])
+    assert db.get(n,t)['logistics']['delivered_at']
+    assert any(e['event']=='Datos logísticos actualizados' for e in db.events(n))
+
+def test_pickup_logistics(db):
+    n,t=db.create(C,{'018-LAV':1});db.transition(n,STATES[1],980000)
+    db.save_logistics(n,{'pickup_date':'02/12/2026','pickup_hours':'09:00 a 18:00','carrier':'No corresponde'})
+    o=db.get(n,t)
+    assert o['logistics']['pickup_hours']=='09:00 a 18:00'
+    assert 'carrier' not in o['logistics'] and o['guide'] is None
+    db.transition(n,STATES[2])
+    assert not db.get(n,t)['logistics'].get('dispatched_at')
