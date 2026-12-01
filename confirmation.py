@@ -1,0 +1,139 @@
+import html, time, math, io
+from datetime import datetime, timezone
+from PIL import Image
+import streamlit as st
+from core import STATES, money
+
+STYLE = """
+<style>
+.hh-confirmation{font-family:Inter,Arial,sans-serif;background:#fff;color:#242424;border:3px solid #ff8a00;border-radius:22px;box-shadow:0 5px 0 #dc4900,inset 0 2px 4px #ffe59d;padding:12px 10px 15px;text-align:center;margin:3px 0 10px}
+.hh-confirm-number{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.35rem .8rem;margin:0 0 8px}
+.hh-confirm-number span{font-size:clamp(.82rem,2vw,1.05rem);font-weight:900}
+.hh-confirm-number b{color:#ee5100;font-size:clamp(1.35rem,5vw,2.6rem);font-weight:900;overflow-wrap:anywhere}
+.hh-state{margin:3px auto 13px;width:fit-content;max-width:100%;box-sizing:border-box;border-radius:36px;padding:.55rem 1.15rem;font-size:clamp(1.02rem,3.6vw,2.15rem);font-weight:900;line-height:1.13;color:#fff;text-shadow:0 2px 1px #733600;box-shadow:0 5px 0 #c43b00,0 9px 12px #0002,inset 0 2px 3px #fff9;border:2px solid #ffc300;background:linear-gradient(180deg,#ffe444,#ff9300 20%,#ff7100 54%,#f44700)}
+.hh-state.hh-green{background:linear-gradient(#9bff57,#36d800 30%,#129700);border-color:#78f622;box-shadow:0 5px 0 #086600,0 9px 12px #0002;text-shadow:0 2px 1px #145400}
+.hh-state.hh-red{background:linear-gradient(#ff8686,#e42323 35%,#b70000);border-color:#ff8585;box-shadow:0 5px 0 #880000,0 9px 12px #0002;text-shadow:0 2px 1px #660000}
+.hh-confirm-label{font-size:clamp(.9rem,2.4vw,1.25rem);font-weight:800;margin-top:5px}
+.hh-clock{color:#d00000;font-size:clamp(2.15rem,8vw,4.5rem);font-weight:900;line-height:1.15;letter-spacing:-.025em;font-variant-numeric:tabular-nums;padding:.2rem 0}
+.hh-clock:before,.hh-clock:after{content:'›';display:inline-block;color:#f98600;font-size:.65em;vertical-align:.14em;margin:0 .16em}
+.hh-clock:after{content:'‹'}
+.hh-confirm-note{font-size:clamp(.78rem,2vw,1rem);font-weight:800;font-style:italic;line-height:1.35;border-top:1px solid #ffe4b6;padding-top:9px}
+.hh-pay-title{font-family:Inter,Arial,sans-serif;text-align:center;font-size:clamp(1.35rem,4vw,2.1rem);font-weight:900;line-height:1.15;color:#111;margin:5px 0 7px}
+.hh-pay-total{font-family:Inter,Arial,sans-serif;width:fit-content;max-width:100%;box-sizing:border-box;margin:0 auto 12px;padding:.45rem 1.3rem;border-radius:40px;background:linear-gradient(#ffe442,#ff9900 22%,#ff6600 57%,#ef3400);border:3px solid #ffc300;box-shadow:0 6px 0 #ba2600,0 9px 10px #0002,inset 0 2px 4px #fff9;color:white;font-size:clamp(1.7rem,6vw,3.6rem);font-weight:900;text-shadow:0 2px 2px #952800;text-align:center;overflow-wrap:anywhere}
+.hh-success-fallback{border:3px solid #28c500;border-radius:18px;padding:1rem .5rem;text-align:center;color:#156d00;font-family:Inter,Arial,sans-serif;font-weight:900;font-size:clamp(1.05rem,3.5vw,1.65rem)}
+.hh-demo-qr{height:145px;width:145px;margin:0 auto;border:1px solid #ccc;border-radius:12px;background:#f2f2f2;display:flex;align-items:center;justify-content:center;text-align:center;color:#555;font-weight:800}
+.hh-pay-help{text-align:center;font-size:.95rem;color:#333}
+.st-key-hh_confirm_pdf,.st-key-hh_confirm_png,.st-key-hh_confirm_upload{padding:3px 2px 10px}
+.st-key-hh_confirm_pdf button,.st-key-hh_confirm_png button,.st-key-hh_confirm_upload button{
+    --hh-depth:#bc3300;--hh-glow:#ffca00;
+    background:linear-gradient(180deg,#ffe448 0%,#ff9c00 18%,#ff7000 55%,#ef3900 100%)!important;
+    color:#fff!important;border:2px solid var(--hh-glow)!important;border-radius:19px!important;
+    box-shadow:inset 0 2px 3px #fff9,0 6px 0 var(--hh-depth),0 10px 12px #0003;
+    padding:.65rem .8rem;min-height:3.7rem;width:100%;white-space:normal!important;
+    transition:filter .15s,transform .15s;animation:hh-confirm-press 2.5s ease-in-out infinite;
+}
+.st-key-hh_confirm_png button{--hh-depth:#a4a4a4;--hh-glow:#d2d2d2;background:linear-gradient(#fff,#f7f7f7 40%,#ddd)!important;color:#ef5000!important;animation-delay:.35s}
+.st-key-hh_confirm_upload button{--hh-depth:#087000;--hh-glow:#a0ff38;background:linear-gradient(#b1ff5e,#4aeb00 23%,#21ca00 63%,#0e9700)!important;animation-delay:.7s}
+.st-key-hh_confirm_pdf button p,.st-key-hh_confirm_png button p,.st-key-hh_confirm_upload button p{
+    font-family:Inter,'Arial Black',Arial,sans-serif!important;font-weight:900!important;font-size:clamp(.9rem,2.7vw,1.16rem)!important;
+    line-height:1.2!important;color:inherit!important;text-shadow:0 1px 2px #0005;white-space:normal!important;
+}
+.st-key-hh_confirm_png button p{text-shadow:0 1px 1px #ffb36a}
+@keyframes hh-confirm-press{
+    0%,64%,90%,100%{transform:translateY(0);box-shadow:inset 0 2px 3px #fff9,0 6px 0 var(--hh-depth),0 10px 12px #0003}
+    76%{transform:translateY(4px);box-shadow:inset 0 2px 3px #fff9,0 2px 0 var(--hh-depth),0 5px 6px #0003}
+}
+.st-key-hh_confirm_pdf button:hover,.st-key-hh_confirm_png button:hover,.st-key-hh_confirm_upload button:hover{filter:brightness(1.08)}
+.st-key-hh_confirm_pdf button:active,.st-key-hh_confirm_png button:active,.st-key-hh_confirm_upload button:active{animation:none!important;transform:translateY(5px)}
+.st-key-hh_confirm_pdf button:disabled,.st-key-hh_confirm_png button:disabled,.st-key-hh_confirm_upload button:disabled{animation:none!important;opacity:.65}
+@media(prefers-reduced-motion:reduce){
+    .st-key-hh_confirm_pdf button,.st-key-hh_confirm_png button,.st-key-hh_confirm_upload button{animation:none!important;transition:none!important}
+}
+</style>
+"""
+
+def seconds_remaining(expires, at=None):
+    now = at or datetime.now(timezone.utc)
+    return max(0, math.ceil((datetime.fromisoformat(expires)-now).total_seconds()))
+
+def clock_text(seconds):
+    return f'{seconds//3600:02d}:{seconds//60%60:02d}:{seconds%60:02d}'
+
+def banner(data):
+    if data:
+        try:
+            with Image.open(io.BytesIO(data)) as im:
+                st.image(im.copy(),use_container_width=True)
+            return
+        except Exception:
+            pass
+    st.markdown('<div class="hh-success-fallback">✓ TU ORDEN DE COMPRA FUE GENERADA CON EXITO<br/><span style="font-size:.82em;color:#222">Gracias por aprovechar nuestras HiperOfertas, ¡ El mejor precio de todo Bolivia !!</span></div>',unsafe_allow_html=True)
+
+def order_card(o,remaining=None):
+    status=o['status'];waiting=status==STATES[0] and not o.get('receipt')
+    if waiting and remaining==0:status=STATES[4];waiting=False
+    color='hh-red' if status in STATES[4:] else 'hh-green' if status in STATES[1:4] else ''
+    label='COMPROBANTE RECIBIDO — EN REVISIÓN' if status==STATES[0] and o.get('receipt') else status
+    details=''
+    if waiting:
+        details='<div class="hh-confirm-label">Tiempo disponible para realizar tu pago</div><div class="hh-clock" role="timer">'+clock_text(remaining)+'</div><div class="hh-confirm-note">Realiza el pago antes del vencimiento de tu ORDEN DE COMPRA, antes que se agote el Stock.</div>'
+    elif status==STATES[4]:
+        details='<div class="hh-confirm-note">La orden ha vencido. Comunícate con HIPER HOUSE antes de realizar cualquier pago.</div>'
+    st.markdown('<div class="hh-confirmation"><div class="hh-confirm-number"><span>N° DE ORDEN</span><b>'+html.escape(o['number'])+'</b></div><div class="hh-state '+color+'">'+html.escape(label)+'</div>'+details+'</div>',unsafe_allow_html=True)
+
+@st.fragment(run_every=1)
+def live_card(o,fetch=None):
+    remaining=seconds_remaining(o['expires'])
+    if fetch is not None:
+        key='hh_status_check_'+o['number']
+        last=st.session_state.get(key,0)
+        if (o['status']==STATES[0] and remaining==0) or time.monotonic()-last>=10:
+            st.session_state[key]=time.monotonic()
+            try:
+                updated=fetch()
+                if any(updated.get(k)!=o.get(k) for k in ('status','revision','expires','receipt')):
+                    st.rerun()
+            except PermissionError:
+                st.rerun()
+            except Exception:
+                # Preserve the countdown and retry the status check on a later tick.
+                pass
+    order_card(o,remaining)
+
+def purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False):
+    st.markdown(STYLE,unsafe_allow_html=True)
+    if demo:st.warning('VISTA DE PRUEBA — no realizar pagos. No registra órdenes ni comprobantes.')
+    if o['status']==STATES[0]:banner(header_image)
+    live_card(o,fetch)
+    st.markdown('<div class="hh-pay-title">TOTAL A PAGAR</div><div class="hh-pay-total">'+html.escape(money(o['total']))+'</div>',unsafe_allow_html=True)
+    with st.container(key='hh_confirm_pdf'):
+        st.download_button('PRESIONA AQUI PARA DESCARGAR TU ORDEN DE COMPRA EN PDF',pdf,o['number']+'.pdf','application/pdf',key='hh_pdf_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
+    with st.container(key='hh_confirm_png'):
+        st.download_button('PRESIONA AQUI PARA DESCARGAR TU ORDEN DE COMPRA EN IMAGEN PNG',png,o['number']+'.png','image/png',key='hh_png_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
+    if o['status']==STATES[0] and not o.get('receipt') and seconds_remaining(o['expires'])>0:
+        st.divider()
+        st.markdown('<div class="hh-pay-title">REALIZA TU PAGO</div>',unsafe_allow_html=True)
+        if demo:
+            st.markdown('<div class="hh-demo-qr">QR BANCARIO<br/>DE PRUEBA<br/>NO VÁLIDO PARA PAGOS</div>',unsafe_allow_html=True)
+        elif bank_qr:
+            _,mid,_=st.columns([1,2,1])
+            with mid:st.image(bank_qr,use_container_width=True)
+        else:st.warning('QR bancario pendiente de configuración. No realices pagos.')
+        st.markdown('<div class="hh-pay-help">Escanea el QR desde tu aplicación bancaria.</div>' if not demo else '<div class="hh-pay-help">Espacio reservado para el QR bancario real.</div>',unsafe_allow_html=True)
+        openkey='hh_open_receipt_'+o['number']
+        with st.container(key='hh_confirm_upload'):
+            if st.button('CARGA AQUI TU COMPROBANTE DE PAGO',key='hh_upload_'+o['number'],icon=':material/cloud_upload:',use_container_width=True,disabled=not demo and (not bank_qr or submit is None)):
+                st.session_state[openkey]=True
+        if st.session_state.get(openkey):
+            up=st.file_uploader('Selecciona la imagen o el PDF de tu comprobante',type=['pdf','png','jpg','jpeg'],key='hh_receipt_'+o['number'])
+            if demo:
+                if up:st.success('Archivo seleccionado para la prueba. No se enviará ni guardará.')
+            elif st.button('ENVIAR COMPROBANTE',key='hh_send_'+o['number'],disabled=up is None or submit is None or not bank_qr,use_container_width=True):
+                try:
+                    submit(up)
+                    st.rerun()
+                except (ValueError,PermissionError) as e:st.error(str(e))
+    elif o.get('receipt') and o['status']==STATES[0]:
+        st.success('Tu comprobante fue recibido. HIPER HOUSE verificará el pago.')
+    with st.expander('VER ORDEN DE COMPRA',expanded=False):
+        st.image(png,use_container_width=True)
