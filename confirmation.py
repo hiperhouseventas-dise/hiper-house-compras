@@ -104,7 +104,7 @@ STYLE = """
     padding:.65rem .65rem;min-height:3.6rem;white-space:normal!important;animation:hh-confirm-press 2.5s ease-in-out infinite;
 }
 .st-key-hh_receipt_wa button p{font-family:Inter,'Arial Black',Arial,sans-serif!important;color:white!important;font-size:clamp(.9rem,2.65vw,1.18rem)!important;font-weight:900!important;line-height:1.2!important;text-shadow:0 2px 2px #075600}
-.st-key-hh_receipt_wa button [data-testid="stIconMaterial"]{font-size:2rem!important;width:auto!important;height:auto!important;flex-shrink:0!important}
+.st-key-hh_receipt_wa button [data-testid="stIconMaterial"]{font-size:0!important;color:transparent!important;width:2.15rem!important;height:2.15rem!important;flex-shrink:0!important;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cpath%20d%3D%22M16%203a13%2013%200%200%200-11.3%2019.5L3%2029l6.6-1.7A13%2013%200%201%200%2016%203Z%22%20fill%3D%22none%22%20stroke%3D%22white%22%20stroke-width%3D%222.5%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20fill%3D%22white%22%20d%3D%22M10%209.1c.5-.6%201.1-.7%201.8-.7.5%200%20.9.2%201.2.8l1.4%203.2c.2.5.1.9-.3%201.4l-1%201.1c.8%201.6%202.3%203.1%204%204l1.2-1.3c.4-.4.8-.5%201.3-.3l3.2%201.5c.6.3.8.6.8%201.2%200%201.8-1.6%203.3-3.7%203.3-4.8%200-12-7.1-12-11.6%200-1%20.4-1.9%202.1-2.6Z%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat}
 .st-key-hh_receipt_wa button:hover{filter:brightness(1.08)}
 .st-key-hh_receipt_wa button:active{animation:none!important;transform:translateY(5px)}
 @media(prefers-reduced-motion:reduce){.st-key-hh_receipt_wa button{animation:none!important}}
