@@ -305,7 +305,10 @@ def order_preview_admin(confirmation=False,tracking=False):
     from core import now, stamp
     st.subheader('VISTA DE PRUEBA — SEGUIMIENTO DE LA COMPRA' if tracking else 'VISTA DE PRUEBA — CONFIRMACIÓN DE COMPRA' if confirmation else 'VISTA DE PRUEBA — ORDEN DE COMPRA')
     st.info('Solo para revisar el diseño. No crea órdenes, no modifica productos ni consume números correlativos. El QR real no se incluye.')
-    mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,key='preview_delivery')
+    if tracking:
+        mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,index=1,key='preview_tracking_delivery_v2')
+    else:
+        mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,key='preview_delivery')
     if confirmation:
         if st.button('REINICIAR CONTADOR DE PRUEBA',key='reset_confirmation_demo'):
             st.session_state.pop('confirmation_demo_created',None)
@@ -340,7 +343,7 @@ def order_preview_admin(confirmation=False,tracking=False):
             labels=['PAGADO | EN PREPARACIÓN PARA RECOJO','PAGADO | LISTO PARA RECOGER','ENTREGADO AL CLIENTE']
         else:
             labels=choices
-        o['status']=st.radio('Estado de seguimiento de prueba',choices,format_func=lambda v:labels[choices.index(v)],key='preview_tracking_status')
+        o['status']=st.radio('Estado de seguimiento de prueba',choices,index=1,format_func=lambda v:labels[choices.index(v)],key='preview_tracking_status_v2')
         o['paid']=o['total']
         o['receipt']=True
         purchase_screen(o,None,None,demo=True)
