@@ -114,6 +114,14 @@ class Store:
         with self.engine.connect() as c: return decoded(self._get(c,number,token,admin),admin=admin)
     def list(self):
         with self.engine.connect() as c: return [decoded(r,admin=True) for r in c.execute(select(orders).order_by(orders.c.created.desc())).mappings()]
+    def dashboard_rows(self):
+        # Do not load payment receipts, guide binaries, access tokens or customer PII.
+        q=select(orders.c.number,orders.c.created,orders.c.expires,orders.c.status,orders.c.total,orders.c.paid,orders.c.receipt.is_not(None).label('receipt')).order_by(orders.c.created.desc())
+        with self.engine.connect() as c:
+            result=[]
+            for r in c.execute(q).mappings():
+                d=dict(r);d['status']=effective(d);result.append(d)
+            return result
     def events(self,number):
         with self.engine.connect() as c: return [dict(r) for r in c.execute(select(history).where(history.c.number==number).order_by(history.c.id)).mappings()]
     def _write(self,c,raw,values,actor,event):
