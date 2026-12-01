@@ -2,7 +2,8 @@
 import html
 from datetime import datetime, timedelta
 import streamlit as st
-from core import STATES, TZ, money, now, local
+from core import STATES, TZ, money, now, local, orders, effective
+from sqlalchemy import select
 
 def summarize(rows):
     waiting=[o for o in rows if o['status']==STATES[0]]
@@ -32,8 +33,20 @@ def card(label,value,color,note=''):
             '<div class="hh-dash-value" style="color:'+color+'">'+html.escape(str(value))+'</div>'
             '<div class="hh-dash-note">'+html.escape(note)+'</div></div>')
 
+def read_dashboard_rows(store):
+    # Older cached Store instances may not have dashboard_rows after a hot reload.
+    method=getattr(store,'dashboard_rows',None)
+    if callable(method):
+        return method()
+    q=select(orders.c.number,orders.c.created,orders.c.expires,orders.c.status,orders.c.total,orders.c.paid,orders.c.receipt.is_not(None).label('receipt')).order_by(orders.c.created.desc())
+    with store.engine.connect() as c:
+        rows=[]
+        for r in c.execute(q).mappings():
+            d=dict(r);d['status']=effective(d);rows.append(d)
+        return rows
+
 def dashboard(store,go_orders):
-    rows=store.dashboard_rows()
+    rows=read_dashboard_rows(store)
     all_stats=summarize(rows)
     st.markdown('''<style>
     .hh-dash-head{background:linear-gradient(110deg,#151515,#363636);border-radius:12px;padding:15px;text-align:center;color:#ff8a00;font-family:Inter,Arial,sans-serif;font-size:1.4rem;font-weight:900}
