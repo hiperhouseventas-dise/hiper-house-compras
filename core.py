@@ -36,8 +36,13 @@ def decoded(r):
 
 def clean_customer(d):
     out={k:str(d.get(k,'')).strip()[:500] for k in FIELDS}
-    if not all(out[k] for k in ['nombre','ci','celular','ciudad','destino']): raise ValueError('Completa todos los campos obligatorios.')
+    if not all(out[k] for k in ['nombre','ci','celular','ciudad']): raise ValueError('Completa todos los campos obligatorios.')
     if out['modalidad'] not in DELIVERY: raise ValueError('Selecciona una modalidad de entrega.')
+    if out['modalidad']==DELIVERY[0]:
+        out['destino']=''; out['direccion']=''
+    else:
+        if not out['destino']: raise ValueError('Completa 7. CIUDAD DEL ENVIO.')
+        if out['modalidad']==DELIVERY[2] and not out['direccion']: raise ValueError('Completa 8. DIRECCION DE ENTREGA.')
     if not re.fullmatch(r'[+0-9 ()-]{7,30}',out['celular']): raise ValueError('Número de celular inválido.')
     return out
 
