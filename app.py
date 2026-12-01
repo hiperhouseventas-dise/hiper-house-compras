@@ -167,7 +167,6 @@ def side_effect(event,o):
 
 def show_order(o,token=None,admin=False):
     if not admin:
-        from urllib.parse import quote
         def fetch_current():
             return store.get(o['number'],token)
         def submit_receipt(up):
@@ -179,10 +178,6 @@ def show_order(o,token=None,admin=False):
         link=f'{base}/?orden={o["number"]}&acceso={token}' if base else f'?orden={o["number"]}&acceso={token}'
         st.info('Guarda este enlace privado para volver a consultar tu orden. No lo compartas con terceros.')
         st.code(link,language=None)
-        if not DEMO:
-            msg=quote('Hola HIPER HOUSE. Deseo consultar mi orden '+o['number']+'.')
-            st.link_button('AVISANOS POR WHATSAPP — 78096999','https://wa.me/59178096999?text='+msg,use_container_width=True)
-            st.link_button('AVISANOS POR WHATSAPP — 62409595','https://wa.me/59162409595?text='+msg,use_container_width=True)
         if o['status']==STATES[0] and not o.get('receipt'):
             with st.expander('MODIFICAR ORDEN DE COMPRA'):
                 edit_ui(o,token,False)
