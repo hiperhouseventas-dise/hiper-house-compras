@@ -284,8 +284,9 @@ def orders_admin():
         st.write('Diferencia por conciliar: '+money(o['total']-o['paid']))
         pay=st.number_input('Importe total recibido tras conciliación',min_value=0.0,value=o['paid']/100);note=st.text_input('Motivo / pago adicional / devolución')
         if st.button('REGISTRAR CONCILIACIÓN',disabled=not note):store.reconcile(n,cents(pay),note);st.rerun()
-        if st.button('MARCAR PAGADO | ENVIADO'):
-            try:store.transition(n,STATES[2]);side_effect('Pedido enviado',store.get(n,admin=True));st.rerun()
+        pickup=o['customer']['modalidad']==DELIVERY[0]
+        if st.button('MARCAR LISTO PARA RECOGER' if pickup else 'MARCAR PAGADO | ENVIADO'):
+            try:store.transition(n,STATES[2]);side_effect('Pedido listo para recoger' if pickup else 'Pedido enviado',store.get(n,admin=True));st.rerun()
             except ValueError as e:st.error(str(e))
     if s==STATES[2] and st.button('MARCAR ENTREGADO AL CLIENTE'):store.transition(n,STATES[3]);side_effect('Pedido entregado',store.get(n,admin=True));st.rerun()
     if s in [STATES[0],STATES[1],STATES[4]]:
@@ -299,10 +300,10 @@ def orders_admin():
     with st.expander('HISTORIAL'):
         for e in store.events(n):st.write(local(e['time'])+' | '+e['actor']+' | '+e['event'])
 
-def order_preview_admin(confirmation=False):
+def order_preview_admin(confirmation=False,tracking=False):
     from datetime import timedelta
     from core import now, stamp
-    st.subheader('VISTA DE PRUEBA — CONFIRMACIÓN DE COMPRA' if confirmation else 'VISTA DE PRUEBA — ORDEN DE COMPRA')
+    st.subheader('VISTA DE PRUEBA — SEGUIMIENTO DE LA COMPRA' if tracking else 'VISTA DE PRUEBA — CONFIRMACIÓN DE COMPRA' if confirmation else 'VISTA DE PRUEBA — ORDEN DE COMPRA')
     st.info('Solo para revisar el diseño. No crea órdenes, no modifica productos ni consume números correlativos. El QR real no se incluye.')
     mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,key='preview_delivery')
     if confirmation:
@@ -333,6 +334,17 @@ def order_preview_admin(confirmation=False):
         elif st.button('VER CONFIRMACIÓN DE COMPROBANTE DE PRUEBA',key='preview_receipt_direct'):
             st.session_state['confirmation_demo_receipt']=True
             st.rerun()
+    if tracking:
+        choices=STATES[1:4]
+        if mode==DELIVERY[0]:
+            labels=['PAGADO | EN PREPARACIÓN PARA RECOJO','PAGADO | LISTO PARA RECOGER','ENTREGADO AL CLIENTE']
+        else:
+            labels=choices
+        o['status']=st.radio('Estado de seguimiento de prueba',choices,format_func=lambda v:labels[choices.index(v)],key='preview_tracking_status')
+        o['paid']=o['total']
+        o['receipt']=True
+        purchase_screen(o,None,None,demo=True)
+        return
     pdf=pdf_order(o,logo=logo,qr=None,demo=True)
     png=png_order(pdf)
     if confirmation:
@@ -404,9 +416,10 @@ else:
         title(mode)
         if login():
             if st.sidebar.button('CERRAR SESIÓN'):st.session_state.pop('admin',None);st.rerun()
-            section=st.sidebar.radio('Administración',['Órdenes','Productos','Configuración','Orden de prueba','Confirmación de prueba'])
+            section=st.sidebar.radio('Administración',['Órdenes','Productos','Configuración','Orden de prueba','Confirmación de prueba','Seguimiento de prueba'])
             if section=='Órdenes':orders_admin()
             elif section=='Productos':products_admin()
             elif section=='Orden de prueba':order_preview_admin()
             elif section=='Confirmación de prueba':order_preview_admin(confirmation=True)
+            elif section=='Seguimiento de prueba':order_preview_admin(tracking=True)
             else:settings_admin()
