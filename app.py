@@ -73,8 +73,11 @@ if not DB and DEMO:DB='sqlite:///demo.db'
 if not DB:st.error('Aplicación aún no configurada. El administrador debe conectar la base de datos.');st.stop()
 if not DEMO and not str(DB).startswith(('postgres://','postgresql://','postgresql+psycopg://')):st.error('Se requiere PostgreSQL persistente para producción.');st.stop()
 @st.cache_resource
-def store_for(url):return Store(url)
-try:store=store_for(DB)
+def store_for(url,core_version):return Store(url)
+try:
+    from pathlib import Path
+    core_version=hashlib.sha256(Path(__file__).with_name('core.py').read_bytes()).hexdigest()
+    store=store_for(DB,core_version)
 except Exception:st.error('No se pudo conectar con la base de datos. Contacta al administrador.');st.stop()
 if DEMO:
     st.warning('MODO DEMOSTRACIÓN. No introducir datos reales ni realizar pagos.')
