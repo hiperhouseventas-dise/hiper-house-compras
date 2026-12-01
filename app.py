@@ -173,7 +173,7 @@ def show_order(o,token=None,admin=False):
             store.receipt(o['number'],token,up.getvalue(),up.type,o['revision'])
             side_effect('Comprobante recibido',store.get(o['number'],token))
         pdf,png=docs(o)
-        purchase_screen(o,pdf,png,header_image=get_asset(store,'confirmation_banner'),bank_qr=qr,fetch=fetch_current,submit=submit_receipt if not DEMO else None,demo=DEMO)
+        purchase_screen(o,pdf,png,header_image=get_asset(store,'confirmation_banner'),bank_qr=qr,fetch=fetch_current,submit=submit_receipt if not DEMO else None,demo=DEMO,shipping_banner=get_asset(store,'shipping_banner') if o['status'] in STATES[2:4] else None)
         base=str(config('public_url','')).rstrip('/')
         link=f'{base}/?orden={o["number"]}&acceso={token}' if base else f'?orden={o["number"]}&acceso={token}'
         st.info('Guarda este enlace privado para volver a consultar tu orden. No lo compartas con terceros.')
@@ -384,7 +384,7 @@ def order_preview_admin(confirmation=False,tracking=False):
         else:
             o['logistics']=dict(carrier='TRANSPORTADORA DE PRUEBA',tracking_number='00012345',dispatched_at='01/12/2026 15:30' if o['status']!=STATES[1] else '',estimated_date='02/12/2026',customer_note='Datos ficticios para la vista de prueba.')
         if o['status']==STATES[3]:o['logistics']['delivered_at']='02/12/2026 12:00'
-        purchase_screen(o,None,None,demo=True)
+        purchase_screen(o,None,None,demo=True,shipping_banner=get_asset(store,'shipping_banner'))
         return
     pdf=pdf_order(o,logo=logo,qr=None,demo=True)
     png=png_order(pdf)
@@ -397,13 +397,13 @@ def order_preview_admin(confirmation=False,tracking=False):
 
 def settings_admin():
     st.subheader('CONFIGURACIÓN CORPORATIVA')
-    for k,l in [('logo','LOGO ORIGINAL'),('qr','QR BANCARIO DE MONTO ABIERTO'),('confirmation_banner','ENCABEZADO DE CONFIRMACIÓN DE COMPRA')]:
+    for k,l in [('logo','LOGO ORIGINAL'),('qr','QR BANCARIO DE MONTO ABIERTO'),('confirmation_banner','ENCABEZADO DE CONFIRMACIÓN DE COMPRA'),('shipping_banner','ENCABEZADO DE INFORMACIÓN DEL ENVÍO Y TRANSPORTADORA')]:
         cur=get_asset(store,k)
         if cur:
-            if k=='confirmation_banner':
+            if k in ('confirmation_banner','shipping_banner'):
                 with Image.open(io.BytesIO(cur)) as im:st.image(im.copy(),use_container_width=True)
             else:st.image(cur,width=160)
-        up=st.file_uploader(l,type=['png','jpg','jpeg','webp'] if k=='confirmation_banner' else ['png','jpg','jpeg'],key=k)
+        up=st.file_uploader(l,type=['png','jpg','jpeg','webp'] if k in ('confirmation_banner','shipping_banner') else ['png','jpg','jpeg'],key=k)
         if st.button('GUARDAR '+l,disabled=up is None):
             try:
                 with Image.open(io.BytesIO(up.getvalue())) as im:im.verify()
