@@ -80,6 +80,34 @@ STYLE = """
 .st-key-hh_confirm_whatsapp a p,.st-key-hh_confirm_whatsapp button p{font-weight:800!important;color:#fff!important}
 .st-key-hh_confirm_whatsapp a:hover{filter:brightness(1.07)}
 .st-key-hh_confirm_whatsapp button:disabled{opacity:.7;cursor:not-allowed}
+
+/* Receipt received: green framed confirmation, separate from verified payment. */
+.st-key-hh_receipt_panel{background:#fff;border:3px solid #19bf00;border-radius:20px;padding:14px 12px 18px;box-shadow:0 3px 6px #0001;color:#222}
+.hh-receipt-card{text-align:center;font-family:Inter,Arial,sans-serif;color:#222}
+.hh-receipt-check{width:clamp(75px,16vw,125px);aspect-ratio:1;margin:0 auto 12px;border-radius:50%;background:radial-gradient(ellipse at 32% 20%,#c5ff50 0%,#5be900 23%,#1dc600 45%,#098600 75%,#075200 100%);border:4px solid #83ef16;box-shadow:inset 0 3px 5px #fff9,0 6px 0 #075800,0 10px 12px #0003;display:flex;align-items:center;justify-content:center}
+.hh-receipt-check svg{width:72%;height:72%;filter:drop-shadow(0 3px 2px #003d0088)}
+.hh-receipt-title{font-size:clamp(1.05rem,3.3vw,1.7rem);font-weight:900;line-height:1.22;color:#146300;margin:0 0 8px}
+.hh-receipt-sub{font-size:clamp(.88rem,2.5vw,1.12rem);font-weight:650;line-height:1.4;margin-bottom:12px}
+.hh-receipt-number{border-top:1px solid #ccc;padding-top:10px;margin:0 0 8px;font-size:.9rem;font-weight:700}
+.hh-receipt-number b{display:block;color:#ee5700;font-size:clamp(1.55rem,5vw,2.55rem);font-weight:900;overflow-wrap:anywhere}
+.hh-receipt-state{width:100%;position:relative;box-sizing:border-box;border:3px solid #ffda00;border-radius:40px;padding:.65rem .35rem;margin:8px 0 16px;background:linear-gradient(180deg,#fff06b 0%,#ff9c00 16%,#ff7500 45%,#e54b00 85%,#ffb600 100%);box-shadow:0 7px 0 #c73100,0 10px 13px #0003,inset 0 2px 3px #fff9;color:#fff;font-weight:900;font-size:clamp(1.12rem,3.9vw,2.5rem);line-height:1.15;text-shadow:0 3px 2px #783300;-webkit-text-stroke:.35px #783300;paint-order:stroke fill}
+.hh-receipt-state:before,.hh-receipt-state:after{content:'✦';position:absolute;color:#fffbd3;text-shadow:0 0 9px #fff;font-size:1.05rem;line-height:1}
+.hh-receipt-state:before{top:2px;left:9px}
+.hh-receipt-state:after{bottom:2px;right:9px}
+.hh-receipt-note{font-size:clamp(.82rem,2.3vw,1rem);font-weight:650;line-height:1.4;margin:0 0 7px}
+.st-key-hh_receipt_wa{padding:2px 1px 8px}
+.st-key-hh_receipt_wa button{
+    --hh-depth:#086300;--hh-glow:#a6ff37;
+    background:linear-gradient(180deg,#c1ff63 0%,#69f900 20%,#28db00 47%,#0d9f00 88%,#74ef00 100%)!important;
+    color:white!important;border:2px solid #55d600!important;border-radius:25px!important;
+    box-shadow:inset 0 2px 3px #fff9,0 6px 0 var(--hh-depth),0 10px 12px #0003;
+    padding:.65rem .65rem;min-height:3.6rem;white-space:normal!important;animation:hh-confirm-press 2.5s ease-in-out infinite;
+}
+.st-key-hh_receipt_wa button p{font-family:Inter,'Arial Black',Arial,sans-serif!important;color:white!important;font-size:clamp(.9rem,2.65vw,1.18rem)!important;font-weight:900!important;line-height:1.2!important;text-shadow:0 2px 2px #075600}
+.st-key-hh_receipt_wa button [data-testid="stIconMaterial"]{font-size:2rem!important;width:auto!important;height:auto!important;flex-shrink:0!important}
+.st-key-hh_receipt_wa button:hover{filter:brightness(1.08)}
+.st-key-hh_receipt_wa button:active{animation:none!important;transform:translateY(5px)}
+@media(prefers-reduced-motion:reduce){.st-key-hh_receipt_wa button{animation:none!important}}
 </style>
 """
 
@@ -100,7 +128,45 @@ def banner(data):
             pass
     st.markdown('<div class="hh-success-fallback">✓ TU ORDEN DE COMPRA FUE GENERADA CON EXITO<br/><span style="font-size:.82em;color:#222">Gracias por aprovechar nuestras HiperOfertas, ¡ El mejor precio de todo Bolivia !!</span></div>',unsafe_allow_html=True)
 
+
+def receipt_received(o):
+    return o['status']==STATES[0] and bool(o.get('receipt'))
+
+def receipt_card(o):
+    st.markdown(
+        '<div class="hh-receipt-card"><div class="hh-receipt-check">'
+        '<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M25 50 L43 68 L76 31" fill="none" stroke="white" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/></svg></div>'
+        '<div class="hh-receipt-title">¡TU COMPROBANTE DE PAGO FUE RECIBIDO CON EXITO!</div>'
+        '<div class="hh-receipt-sub">Gracias por tu compra. Estamos verificando tu pago.</div>'
+        '<div class="hh-receipt-number">N° DE ORDEN<b>'+html.escape(o['number'])+'</b></div>'
+        '<div class="hh-receipt-state">PAGO EN VERIFICACIÓN</div>'
+        '<div class="hh-receipt-note">Una vez confirmado tu pago, actualizaremos el estado de tu ORDEN DE COMPRA.</div></div>',
+        unsafe_allow_html=True)
+
+def whatsapp_contacts(o,demo=False,review=False):
+    with st.container(key='hh_confirm_whatsapp'):
+        if not review:st.markdown('<div class="hh-pay-help"><b>AVISANOS POR WHATSAPP</b></div>',unsafe_allow_html=True)
+        message=('Hola HIPER HOUSE. He cargado mi comprobante de pago de la orden ' if o.get('receipt') else 'Hola HIPER HOUSE. Deseo consultar mi orden ')+o['number']+'.'
+        for phone in ('78096999','62409595'):
+            if demo:
+                st.button('WHATSAPP — '+phone,key='hh_demo_wa_'+phone,icon=':material/chat:',disabled=True,use_container_width=True)
+            else:
+                st.link_button('WHATSAPP — '+phone,'https://wa.me/591'+phone+'?text='+quote(message),icon=':material/chat:',use_container_width=True)
+        if demo:st.caption('Accesos de demostración: no envían mensajes.')
+
+def receipt_whatsapp(o,demo=False):
+    key='hh_receipt_wa_open_'+o['number']
+    with st.container(key='hh_receipt_wa'):
+        if st.button('AVISANOS POR WHATSAPP PARA AGILIZAR TU ENVIO',key='hh_receipt_wa_btn_'+o['number'],icon=':material/chat:',use_container_width=True):
+            st.session_state[key]=not st.session_state.get(key,False)
+    if st.session_state.get(key,False):
+        st.caption('Selecciona el número de WhatsApp.')
+        whatsapp_contacts(o,demo,review=True)
+
 def order_card(o,remaining=None):
+    if receipt_received(o):
+        receipt_card(o)
+        return
     status=o['status'];waiting=status==STATES[0] and not o.get('receipt')
     if waiting and remaining==0:status=STATES[4];waiting=False
     color='hh-red' if status in STATES[4:] else 'hh-green' if status in STATES[1:4] else ''
@@ -118,7 +184,7 @@ def live_card(o,fetch=None):
     if fetch is not None:
         key='hh_status_check_'+o['number']
         last=st.session_state.get(key,0)
-        if (o['status']==STATES[0] and remaining==0) or time.monotonic()-last>=10:
+        if (o['status']==STATES[0] and not o.get('receipt') and remaining==0) or time.monotonic()-last>=10:
             st.session_state[key]=time.monotonic()
             try:
                 updated=fetch()
@@ -138,8 +204,14 @@ def purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=N
 def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=None,demo=False):
     st.markdown(STYLE,unsafe_allow_html=True)
     if demo:st.warning('VISTA DE PRUEBA — no realizar pagos. No registra órdenes ni comprobantes.')
-    if o['status']==STATES[0]:banner(header_image)
-    live_card(o,fetch)
+    reviewing=receipt_received(o)
+    if reviewing:
+        with st.container(key='hh_receipt_panel'):
+            live_card(o,fetch)
+            receipt_whatsapp(o,demo)
+    else:
+        if o['status']==STATES[0]:banner(header_image)
+        live_card(o,fetch)
     st.markdown('<div class="hh-pay-title">TOTAL A PAGAR</div><div class="hh-pay-total">'+html.escape(money(o['total']))+'</div>',unsafe_allow_html=True)
     with st.container(key='hh_confirm_pdf'):
         st.download_button('**PRESIONA AQUI PARA DESCARGAR TU** ORDEN DE COMPRA EN PDF',pdf,o['number']+'.pdf','application/pdf',key='hh_pdf_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
@@ -163,21 +235,14 @@ def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=
             up=st.file_uploader('Selecciona la imagen o el PDF de tu comprobante',type=['pdf','png','jpg','jpeg'],key='hh_receipt_'+o['number'])
             if demo:
                 if up:st.success('Archivo seleccionado para la prueba. No se enviará ni guardará.')
+                if st.button('SIMULAR ENVÍO DEL COMPROBANTE',key='hh_demo_submit_receipt',disabled=up is None,use_container_width=True):
+                    st.session_state['confirmation_demo_receipt']=True
+                    st.rerun()
             elif st.button('ENVIAR COMPROBANTE',key='hh_send_'+o['number'],disabled=up is None or submit is None or not bank_qr,use_container_width=True):
                 try:
                     submit(up)
                     st.rerun()
                 except (ValueError,PermissionError) as e:st.error(str(e))
-    elif o.get('receipt') and o['status']==STATES[0]:
-        st.success('Tu comprobante fue recibido. HIPER HOUSE verificará el pago.')
-    with st.container(key='hh_confirm_whatsapp'):
-        st.markdown('<div class="hh-pay-help"><b>AVISANOS POR WHATSAPP</b></div>',unsafe_allow_html=True)
-        message=('Hola HIPER HOUSE. He cargado mi comprobante de pago de la orden ' if o.get('receipt') else 'Hola HIPER HOUSE. Deseo consultar mi orden ')+o['number']+'.'
-        for phone in ('78096999','62409595'):
-            if demo:
-                st.button('WHATSAPP — '+phone,key='hh_demo_wa_'+phone,icon=':material/chat:',disabled=True,use_container_width=True)
-            else:
-                st.link_button('WHATSAPP — '+phone,'https://wa.me/591'+phone+'?text='+quote(message),icon=':material/chat:',use_container_width=True)
-        if demo:st.caption('Accesos de demostración: no envían mensajes.')
+    if not reviewing:whatsapp_contacts(o,demo)
     with st.expander('VER ORDEN DE COMPRA',expanded=False):
         st.image(png,use_container_width=True)
