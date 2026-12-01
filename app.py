@@ -308,6 +308,9 @@ def order_preview_admin(confirmation=False):
     if confirmation:
         if st.button('REINICIAR CONTADOR DE PRUEBA',key='reset_confirmation_demo'):
             st.session_state.pop('confirmation_demo_created',None)
+            st.session_state.pop('confirmation_demo_receipt',None)
+            st.session_state.pop('hh_open_receipt_OC-DEMO-0000',None)
+            st.session_state.pop('hh_receipt_wa_open_OC-DEMO-0000',None)
         if 'confirmation_demo_created' not in st.session_state:
             st.session_state['confirmation_demo_created']=now()
         t=st.session_state['confirmation_demo_created']
@@ -320,6 +323,16 @@ def order_preview_admin(confirmation=False):
     ]
     customer=dict(nombre='CLIENTE DE PRUEBA',ci='0000000',celular='70000000',ciudad='Oruro',razon='CLIENTE DE PRUEBA',nit='0000000',modalidad=mode,destino='Cochabamba' if mode!=DELIVERY[0] else '',direccion='Av. Ejemplo #123' if mode==DELIVERY[2] else '')
     o=dict(number='OC-DEMO-0000',status=STATES[0],created=stamp(t),expires=stamp(t+timedelta(hours=2)),revision=1,customer=customer,items=items,total=sum(i['subtotal'] for i in items),paid=0)
+    if confirmation:
+        if st.session_state.get('confirmation_demo_receipt',False):
+            o['receipt']=True
+            if st.button('VOLVER A PAGO PENDIENTE',key='preview_receipt_back'):
+                st.session_state.pop('confirmation_demo_receipt',None)
+                st.session_state.pop('hh_receipt_wa_open_OC-DEMO-0000',None)
+                st.rerun()
+        elif st.button('VER CONFIRMACIÓN DE COMPROBANTE DE PRUEBA',key='preview_receipt_direct'):
+            st.session_state['confirmation_demo_receipt']=True
+            st.rerun()
     pdf=pdf_order(o,logo=logo,qr=None,demo=True)
     png=png_order(pdf)
     if confirmation:
