@@ -8,6 +8,7 @@ from confirmation import purchase_screen
 from dashboard import dashboard
 from order_management import orders_list
 from payments import payments_admin, payment_controls
+from shipping import shipping_admin, shipping_controls, PREP
 from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,list_fichas,read_ficha
 
 st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
@@ -323,11 +324,7 @@ def orders_admin():
         st.write('Diferencia por conciliar: '+money(o['total']-o['paid']))
         pay=st.number_input('Importe total recibido tras conciliación',min_value=0.0,value=o['paid']/100,key=prefix+'reconcile_amount');note=st.text_input('Motivo / pago adicional / devolución',key=prefix+'reconcile_note')
         if st.button('REGISTRAR CONCILIACIÓN',disabled=not note,key=prefix+'reconcile'):store.reconcile(n,cents(pay),note);st.rerun()
-        pickup=o['customer']['modalidad']==DELIVERY[0]
-        if st.button('MARCAR LISTO PARA RECOGER' if pickup else 'MARCAR PAGADO | ENVIADO',key=prefix+'ship'):
-            try:store.transition(n,STATES[2]);side_effect('Pedido listo para recoger' if pickup else 'Pedido enviado',store.get(n,admin=True));st.rerun()
-            except ValueError as e:st.error(str(e))
-    if s==STATES[2] and st.button('MARCAR ENTREGADO AL CLIENTE',key=prefix+'deliver'):store.transition(n,STATES[3]);side_effect('Pedido entregado',store.get(n,admin=True));st.rerun()
+    if s in STATES[1:3]:shipping_controls(o,store,side_effect,prefix+'shipping_'+o['updated']+'_')
     if s in [STATES[0],STATES[1],STATES[4]]:
         with st.expander('MODIFICAR ORDEN'):edit_ui(o,admin=True)
         with st.expander('ANULAR ORDEN'):
@@ -444,6 +441,14 @@ def go_orders(filter_value='TODOS'):
         st.session_state['hh_pay_search']=''
         st.session_state['hh_pay_select']=''
         return
+    if filter_value==STATES[1]:
+        st.session_state['hh_admin_section']='Gestión de envíos'
+        st.session_state['hh_shipping_demo']=False
+        st.session_state['hh_shipping_group']=PREP
+        st.session_state['hh_shipping_mode']='TODAS'
+        st.session_state['hh_shipping_search']=''
+        st.session_state['hh_shipping_select']=''
+        return
     st.session_state['hh_admin_section']='Órdenes'
     st.session_state['hh_orders_filter']=filter_value
     st.session_state['hh_orders_search']=''
@@ -477,10 +482,11 @@ else:
         title(mode)
         if login():
             if st.sidebar.button('CERRAR SESIÓN'):st.session_state.pop('admin',None);st.rerun()
-            section=st.sidebar.radio('Administración',['Resumen general','Órdenes','Verificación de pagos','Productos','Configuración','Orden de prueba','Confirmación de prueba','Seguimiento de prueba'],key='hh_admin_section')
+            section=st.sidebar.radio('Administración',['Resumen general','Órdenes','Verificación de pagos','Gestión de envíos','Productos','Configuración','Orden de prueba','Confirmación de prueba','Seguimiento de prueba'],key='hh_admin_section')
             if section=='Resumen general':dashboard(store,go_orders)
             elif section=='Órdenes':orders_admin()
             elif section=='Verificación de pagos':payments_admin(store,side_effect)
+            elif section=='Gestión de envíos':shipping_admin(store,side_effect,logistics_admin)
             elif section=='Productos':products_admin()
             elif section=='Orden de prueba':order_preview_admin()
             elif section=='Confirmación de prueba':order_preview_admin(confirmation=True)
