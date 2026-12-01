@@ -304,8 +304,9 @@ def order_preview_admin():
     mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,key='preview_delivery')
     t=now()
     items=[
-        dict(name='LAVADORA LG 19 KG',model='MODELO-EJEMPLO-LG',code='DEMO-LAV',description='Carga superior | Motor Inverter',qty=1,offer=450000,subtotal=450000),
-        dict(name='REFRIGERADOR SAMSUNG 350 L',model='MODELO-EJEMPLO-SAM',code='DEMO-REF',description='No Frost | Inverter',qty=1,offer=520000,subtotal=520000),
+        dict(name='LAVASECADORA SAMSUNG 11 KG / 7 KG',category='Línea Blanca',model='MODELO-EJEMPLO-SAM',code='DEMO-LAV',description='Lavado y secado',qty=1,offer=689000,subtotal=689000),
+        dict(name='TELEVISOR LG 55” 4K UHD SMART TV',category='Televisores',model='MODELO-EJEMPLO-LG',code='DEMO-TV',description='Smart TV UHD 4K',qty=1,offer=425000,subtotal=425000),
+        dict(name='REFRIGERADOR MABE 300 L',category='Refrigeración',model='MODELO-EJEMPLO-MABE',code='DEMO-REF',description='No Frost',qty=1,offer=539000,subtotal=539000),
     ]
     customer=dict(nombre='CLIENTE DE PRUEBA',ci='0000000',celular='70000000',ciudad='Oruro',razon='CLIENTE DE PRUEBA',nit='0000000',modalidad=mode,destino='Cochabamba' if mode!=DELIVERY[0] else '',direccion='Av. Ejemplo #123' if mode==DELIVERY[2] else '')
     o=dict(number='OC-DEMO-0000',status=STATES[0],created=stamp(t),expires=stamp(t+timedelta(hours=2)),revision=1,customer=customer,items=items,total=sum(i['subtotal'] for i in items),paid=0)
