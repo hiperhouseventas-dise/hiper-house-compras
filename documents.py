@@ -1,61 +1,137 @@
-import io, html
+import io, html, base64
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether
-from reportlab.lib.utils import ImageReader
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, Flowable
 from PIL import Image as PILImage
 import fitz
-from core import money, local, STATES
-ORANGE=colors.HexColor('#ef710c'); GRAY=colors.HexColor('#777777'); BLACK=colors.HexColor('#161616')
+from core import money, local, STATES, DELIVERY
+
+ORANGE=colors.HexColor('#f26308')
+BLACK=colors.HexColor('#101010')
+GRAY=colors.HexColor('#d9d9d9')
+LINE=colors.HexColor('#c6c6c6')
+LIGHT=colors.HexColor('#ededed')
+DARK=colors.HexColor('#292929')
 FOOTER=['La presente ORDEN DE COMPRA, solo tiene validez de 2 horas, no constituye una Reserva de Producto por mas tiempo','La disponibilidad del producto esta sujeta el momento de usted concretar el pago','Recomendamos concretar el pago de tu compra de manera inmediata para garantizar la disponibilidad de tus productos']
 
+class SectionBar(Flowable):
+    def __init__(self,label,width,orange_width=None,center=False):
+        Flowable.__init__(self)
+        self.label=label;self.width=width;self.height=19
+        self.orange_width=min(width,orange_width or max(204,len(label)*7.5+22))
+        self.center=center
+    def draw(self):
+        c=self.canv;h=self.height;ow=self.orange_width
+        c.setFillColor(GRAY);c.roundRect(0,1,self.width,h-2,4,fill=1,stroke=0)
+        c.setFillColor(ORANGE)
+        p=c.beginPath();p.moveTo(0,0);p.lineTo(ow-13,0);p.lineTo(ow,h);p.lineTo(5,h);p.curveTo(2,h,0,h-2,0,h-5);p.close()
+        c.drawPath(p,fill=1,stroke=0)
+        c.setFillColor(colors.white);c.setFont('Helvetica-Bold',13)
+        if self.center:c.drawCentredString((ow-12)/2,5,self.label)
+        else:c.drawString(12,5,self.label)
+
+class DemoProduct(Flowable):
+    def __init__(self,kind):
+        Flowable.__init__(self);self.width=43;self.height=39;self.kind=kind
+    def draw(self):
+        c=self.canv;c.setStrokeColor(colors.HexColor('#666666'));c.setFillColor(colors.HexColor('#c8cbd0'))
+        if self.kind=='tv':
+            c.roundRect(1,7,41,28,2,fill=1,stroke=1);c.setFillColor(DARK);c.rect(4,10,35,22,fill=1,stroke=0);c.line(17,7,12,3);c.line(26,7,31,3)
+        elif self.kind=='fridge':
+            c.roundRect(12,1,19,37,2,fill=1,stroke=1);c.line(12,26,31,26);c.line(16,30,16,34);c.line(16,10,16,23)
+        else:
+            c.roundRect(8,1,27,36,2,fill=1,stroke=1);c.line(8,29,35,29);c.setFillColor(DARK);c.circle(21.5,15,10,fill=1,stroke=0);c.setFillColor(colors.HexColor('#919ba4'));c.circle(21.5,15,7,fill=1,stroke=0)
+        c.setFont('Helvetica',4.5);c.setFillColor(BLACK);c.drawCentredString(21.5,0,'DEMO')
+
 def pdf_order(o,logo=None,qr=None,demo=False):
-    buf=io.BytesIO(); w,h=A4
-    doc=SimpleDocTemplate(buf,pagesize=A4,leftMargin=28,rightMargin=28,topMargin=47,bottomMargin=63)
-    story=[]; width=w-56
-    def p(v,size=9,bold=False,color=BLACK):return Paragraph(html.escape(str(v or '—')).replace('\n','<br/>'),ParagraphStyle('x',fontName='Helvetica-Bold' if bold else 'Helvetica',fontSize=size,leading=size*1.27,textColor=color,spaceAfter=3))
-    def section(name):
-        t=Table([[p(name,10,True,colors.white)]],colWidths=[width]);t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),ORANGE),('VALIGN',(0,0),(-1,-1),'MIDDLE')]));story.extend([Spacer(1,7),t,Spacer(1,5)])
+    buf=io.BytesIO();w,h=A4
+    # A4, 12 pt margins plus 6 pt frame padding on each side.
+    width=w-36
+    doc=SimpleDocTemplate(buf,pagesize=A4,leftMargin=12,rightMargin=12,topMargin=44,bottomMargin=49)
+    story=[]
+    def esc(v):return html.escape(str(v if v is not None and v!='' else '—')).replace('\n','<br/>')
+    def p(v,size=10,bold=False,color=BLACK,align=0,markup=False):
+        return Paragraph(str(v) if markup else esc(v),ParagraphStyle('hh',fontName='Helvetica-Bold' if bold else 'Helvetica',fontSize=size,leading=size*1.16,textColor=color,alignment=align,spaceAfter=0,splitLongWords=True))
     def image(data,maxw,maxh):
-        im=PILImage.open(io.BytesIO(data)); im.thumbnail((1200,1200)); b=io.BytesIO();im.save(b,'PNG');b.seek(0);iw,ih=im.size;scale=min(maxw/iw,maxh/ih);x=Image(b,width=iw*scale,height=ih*scale);x.hAlign='LEFT';return x
-    if logo:story.append(image(logo,180,65))
-    else:story.append(p('HIPER HOUSE',24,True,ORANGE))
-    story.extend([p('IMPORTADORA Y DISTRIBUIDORA DE EQUIPOS PARA EL HOGAR - HIPERHOUSE SRL  | Nit 300 948 027',8,False,GRAY),p('ORURO: Calle Bolivar #390 - Entre Av. Brasil y Rajka Bakovic    |    Tel. 78096999 | 62409595',8,False,GRAY),Spacer(1,8)])
-    if demo:story.append(p('DEMOSTRACIÓN — SIN VALIDEZ COMERCIAL',11,True,ORANGE))
-    status=o['status']; sc=colors.HexColor('#ba8b00' if status==STATES[0] else '#c82121' if status in STATES[4:] else '#148a39')
-    statusp=p(status,11,True,sc)
-    if status==STATES[1]:statusp=Paragraph('<font color="#148a39">PAGADO</font> | <font color="#ef710c">EN PROCESO DE ENVIO</font>',ParagraphStyle('state',fontName='Helvetica-Bold',fontSize=11,leading=14))
-    story.extend([p(o['number'],19,True,ORANGE),statusp,p('Registro: '+local(o['created'])+'  |  Versión: '+str(o['revision'])),p('Vencimiento vigente: '+local(o['expires'])+' (hora Bolivia)')])
+        im=PILImage.open(io.BytesIO(data));im.thumbnail((1600,1600))
+        b=io.BytesIO();im.save(b,'PNG');b.seek(0)
+        iw,ih=im.size;scale=min(maxw/iw,maxh/ih)
+        obj=Image(b,width=iw*scale,height=ih*scale);obj.hAlign='LEFT';return obj
+    def table(rows,cols,extra=(),**kwargs):
+        t=Table(rows,colWidths=cols,hAlign='LEFT',**kwargs)
+        t.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'MIDDLE'),('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),3),('BOTTOMPADDING',(0,0),(-1,-1),3)]+list(extra)))
+        return t
+    def section(name,rows):
+        t=table([[p(k,10,True),p(':',10,True,align=1),p(v,10)] for k,v in rows],[width*.33,14,width*.67-14],[('BACKGROUND',(0,0),(0,-1),LIGHT),('BOX',(0,0),(-1,-1),.55,LINE),('LINEBELOW',(0,0),(-1,-2),.45,LINE),('LINEAFTER',(0,0),(0,-1),.5,colors.white)])
+        story.extend([KeepTogether([SectionBar(name,width),t]),Spacer(1,8)])
+    status=o['status']
+    sc='#a87900' if status==STATES[0] else '#c82121' if status in STATES[4:] else '#148a39'
+    state_html=('<font color="#148a39">PAGADO</font> | <font color="#ef710c">EN PROCESO DE ENVIO</font>' if status==STATES[1] else '<font color="'+sc+'">'+esc(status)+'</font>')
+    rightw=width*.31;leftw=width-rightw-8
+    left=[image(logo,176,60) if logo else p('HIPER HOUSE',26,True,ORANGE),Spacer(1,3),p('IMPORTADORA Y DISTRIBUIDORA DE EQUIPOS PARA EL HOGAR - HIPERHOUSE SRL | Nit 300 948 027',7),Spacer(1,2),p('ORURO: Calle Bolivar #390 - Entre Av. Brasil y Rajka Bakovic | Tel. 78096999 | 62409595',7.4)]
+    meta=table([[p('<b>N° Orden:</b> <font color="#f26308"><b>'+esc(o['number'])+'</b></font>',10,markup=True)],
+                [p('<b>Fecha y hora:</b> <font color="#f26308"><b>'+esc(local(o['created']))+'</b></font>',9,markup=True)],
+                [p('<b>Estado:</b> <b>'+state_html+'</b>',9,markup=True)]],[rightw],[('BACKGROUND',(0,0),(-1,-1),LIGHT),('LINEBELOW',(0,0),(-1,-2),3,colors.white)])
+    right=[meta,Spacer(1,3),p('Vencimiento vigente: '+local(o['expires'])+' (hora Bolivia)',7.3),p('Versión: '+str(o['revision']),7.3)]
+    header=table([[left,'',right]],[leftw,8,rightw],[('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0),('VALIGN',(0,0),(-1,-1),'TOP')])
+    story.extend([header,Spacer(1,7)])
+    if demo:story.extend([p('DEMOSTRACIÓN — SIN VALIDEZ COMERCIAL',8,True,ORANGE,1),Spacer(1,4)])
     c=o['customer']
-    section('DATOS DEL CLIENTE'); story.extend([p('NOMBRES Y APELLIDOS: '+c['nombre']),p('CARNET DE IDENTIDAD: '+c['ci']+'   |   NUMERO DE CELULAR/WHATSAPP: '+c['celular']),p('CIUDAD: '+c['ciudad'])])
-    section('DATOS PARA LA FACTURA');story.append(p('RAZON SOCIAL o NOMBRE: '+c['razon']+'   |   NIT: '+c['nit']))
-    section('INFORMACION PARA EL ENVIO GRATUITO');story.append(p(c['modalidad'],9,True))
-    if c['modalidad'].startswith('ENVIO'):
-        delivery_line='CIUDAD DEL ENVIO: '+c['destino']
-        if c['direccion']:delivery_line+='   |   DIRECCION DE ENTREGA: '+c['direccion']
-        story.append(p(delivery_line))
-    if c['modalidad'].startswith('ENVIO'):story.append(p('Tiempo de Entrega hasta '+('24 Horas' if c['modalidad'].endswith('TRANSPORTADORA') else '24 - 48 Horas')))
-    section('DETALLE DE LA COMPRA')
-    rows=[[p(x,9,True,colors.white) for x in ['PRODUCTO / MODELO / CÓDIGO','CANT.','P. UNITARIO','TOTAL']]]
+    section('DATOS DEL CLIENTE',[('Nombres y Apellidos',c['nombre']),('Carnet de Identidad',c['ci']),('Numero de Celular/WhatsApp',c['celular']),('Ciudad',c['ciudad'])])
+    section('DATOS PARA LA FACTURA',[('Razon Social o Nombre',c['razon']),('NIT',c['nit'])])
+    delivery=[('Modalidad de Envio',c['modalidad'])]
+    if c['modalidad'] in DELIVERY[1:]:
+        delivery.append(('CIUDAD DEL ENVIO:',c['destino']))
+        if c['direccion']:delivery.append(('DIRECCION DE ENTREGA:',c['direccion']))
+        delivery.append(('Tiempo de Entrega','Hasta 24 Horas' if c['modalidad']==DELIVERY[1] else 'Hasta 24 - 48 Horas'))
+    section('DATOS DE ENVÍO',delivery)
+    bar=SectionBar('DETALLE DE LA COMPRA',width,240);bar.keepWithNext=True
+    story.extend([bar,Spacer(1,4)])
+    prodw=width*.55;qtyw=width*.10;pricew=width*.17;totalw=width-prodw-qtyw-pricew
+    rows=[[p('Producto',11,True,colors.white,1),p('Cant.',11,True,colors.white,1),p('P. Unitario',10,True,colors.white,1),p('Total',11,True,colors.white,1)]]
     for i in o['items']:
-        rows.append([p(i['name']+'\nModelo: '+i['model']+' | Cod. Producto: '+i['code']+'\n'+i['description'],8),p(i['qty']),p(money(i['offer'])),p(money(i['subtotal']))])
-    t=Table(rows,colWidths=[width-216,48,84,84],repeatRows=1,hAlign='LEFT');t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),ORANGE),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#f4f4f4')]),('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,1),(-1,-1),.35,colors.HexColor('#dddddd'))]));story.append(t)
-    total=Table([[p('SUBTOTAL',9,True),p(money(o['total']))],[p('ENVÍO GRATUITO',9,True),p(money(0))],[p('TOTAL A PAGAR',14,True,colors.white),p(money(o['total']),16,True,colors.white)]],colWidths=[width-165,165]);total.setStyle(TableStyle([('BACKGROUND',(0,2),(-1,2),ORANGE),('VALIGN',(0,0),(-1,-1),'MIDDLE')]));story.extend([Spacer(1,8),total])
-    if o['paid']:story.append(p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid'])))
-    if demo and status==STATES[0] and not o.get('receipt'):
-        qr_demo=Table([[p('ESPACIO PARA QR BANCARIO\nNO VÁLIDO PARA PAGOS',9,True,GRAY)]],colWidths=[100],rowHeights=[100],hAlign='LEFT')
-        qr_demo.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#f5f5f5')),('BOX',(0,0),(-1,-1),1,GRAY),('VALIGN',(0,0),(-1,-1),'MIDDLE')]))
-        story.extend([Spacer(1,8),KeepTogether([p('INSTRUCCIONES DE PAGO',11,True),qr_demo,p('Documento de prueba: no realizar pagos. En una orden real se mostrará el QR bancario y las instrucciones para cargar el comprobante.')])])
-    elif qr and status==STATES[0] and not o.get('receipt'):
-        story.extend([Spacer(1,8),KeepTogether([p('INSTRUCCIONES DE PAGO',11,True),image(qr,100,100),p('Realiza el pago por el importe indicado y carga tu comprobante en el enlace privado de la orden.')])])
-    elif status==STATES[0]:story.append(p('Comprobante en revisión.' if o.get('receipt') else 'QR bancario pendiente de configuración. No realizar pagos con este ejemplo.',9,True))
+        name=i['name'];kind='tv' if 'TELEVIS' in name.upper() else 'fridge' if 'REFRIG' in name.upper() else 'washer'
+        thumb=None
+        if demo:thumb=DemoProduct(kind)
+        elif str(i.get('photo','')).startswith('data:image/'):
+            try:thumb=image(base64.b64decode(i['photo'].split(',',1)[1],validate=True),43,39)
+            except Exception:pass
+        details=('<b>'+esc(name)+'</b><br/>'+esc(i.get('category') or i.get('description') or '')+'<br/>Modelo: '+esc(i['model'])+' | Cód.: '+esc(i['code']))
+        if thumb:
+            prod=table([[thumb,p(details,9,markup=True)]],[52,prodw-64],[('LEFTPADDING',(0,0),(-1,-1),1),('RIGHTPADDING',(0,0),(-1,-1),1),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0)])
+        else:prod=p(details,9,markup=True)
+        rows.append([prod,p(i['qty'],10,align=1),p(money(i['offer']),10,align=2),p(money(i['subtotal']),10,align=2)])
+    story.append(table(rows,[prodw,qtyw,pricew,totalw],[('BACKGROUND',(0,0),(-1,0),DARK),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#fafafa')]),('GRID',(0,0),(-1,-1),.55,LINE)],repeatRows=1))
+    tw=width*.46
+    totals=table([[p('Subtotal',11,True),p(money(o['total']),11,True,align=2)],[p('Envío',11,True),p('GRATIS (Bs. 0,00)',10,True,ORANGE,2)],[p('TOTAL',16,True,colors.white),p(money(o['total']),16,True,colors.white,2)]],[tw*.36,tw*.64],[('BACKGROUND',(0,0),(-1,1),LIGHT),('BACKGROUND',(0,0),(0,1),GRAY),('LINEBELOW',(0,0),(-1,1),1,colors.white),('BACKGROUND',(0,2),(-1,2),ORANGE)])
+    totals.hAlign='RIGHT'
+    story.extend([Spacer(1,3),totals,Spacer(1,9)])
+    if o.get('paid'):story.extend([p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid']),9,True),Spacer(1,5)])
+    if status==STATES[0] and not o.get('receipt') and (qr or demo):
+        payw=width*.59;qrw=width-payw-12
+        instructions=[SectionBar('INSTRUCCIONES DE PAGO',payw,220),Spacer(1,6)]
+        steps=['Escanea el QR de pago con tu aplicación bancaria.','Realiza el pago por el monto total de <font color="#f26308"><b>'+esc(money(o['total']))+'</b></font>.','Carga tu comprobante de pago en el enlace privado de tu orden. N° Orden: <font color="#f26308"><b>'+esc(o['number'])+'</b></font>.']
+        if demo:instructions.extend([p('DOCUMENTO DE PRUEBA — NO REALIZAR PAGOS',8,True,ORANGE),Spacer(1,3)])
+        for idx,step in enumerate(steps,1):
+            instructions.append(table([[p(str(idx),10,True,colors.white,1),p(step,9.5,markup=True)]],[20,payw-20],[('BACKGROUND',(0,0),(0,0),ORANGE),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),2),('BOTTOMPADDING',(0,0),(-1,-1),2)]));instructions.append(Spacer(1,3))
+        if demo:
+            code=table([[p('ESPACIO PARA QR BANCARIO<br/><b>NO VÁLIDO PARA PAGOS</b>',9,False,BLACK,1,True)]],[90],[('BOX',(0,0),(-1,-1),.8,LINE),('BACKGROUND',(0,0),(-1,-1),LIGHT)],rowHeights=[90]);code.hAlign='CENTER'
+        else:
+            code=image(qr,100,100);code.hAlign='CENTER'
+        qrbox=[SectionBar('QR DE PAGO',qrw,qrw-12,True),Spacer(1,4),code,Spacer(1,2),p('QR de demostración' if demo else 'Escanea para realizar tu pago',8,False,BLACK,1)]
+        block=table([[instructions,'',qrbox]],[payw,12,qrw],[('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0),('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBEFORE',(1,0),(1,0),.6,LINE)])
+        story.append(KeepTogether([block]))
+    elif status==STATES[0]:story.append(p('Comprobante en revisión.' if o.get('receipt') else 'QR bancario pendiente de configuración. No realizar pagos.',9,True))
     def frame(cv,d):
-        cv.setFillColor(BLACK);cv.rect(0,h-35,w,35,fill=1,stroke=0);cv.setFillColor(ORANGE);cv.setFont('Helvetica-Bold',18);cv.drawCentredString(w/2,h-24,'ORDEN DE COMPRA')
-        cv.setFillColor(BLACK);cv.rect(0,0,w,51,fill=1,stroke=0);cv.setFillColor(colors.white);cv.setFont('Helvetica',7.6)
-        for k,s in enumerate(FOOTER):cv.drawCentredString(w/2,36-k*10,s)
-        cv.setFont('Helvetica',7);cv.drawRightString(w-10,5,str(d.page))
-    doc.build(story,onFirstPage=frame,onLaterPages=frame);return buf.getvalue()
+        cv.setFillColor(colors.black);cv.rect(0,h-40,w,40,fill=1,stroke=0)
+        cv.setFillColor(ORANGE);cv.setFont('Helvetica-Bold',30);cv.drawCentredString(w/2,h-30,'ORDEN DE COMPRA')
+        cv.setFillColor(colors.black);cv.rect(0,0,w,42,fill=1,stroke=0)
+        cv.setFillColor(colors.white);cv.setFont('Helvetica-Bold',7.2)
+        for k,s in enumerate(FOOTER):cv.drawCentredString(w/2,30-k*10,s)
+        cv.setFont('Helvetica',6);cv.drawRightString(w-5,2,str(d.page))
+    doc.build(story,onFirstPage=frame,onLaterPages=frame)
+    return buf.getvalue()
 
 def png_order(pdf):
     with fitz.open(stream=pdf,filetype='pdf') as d:
