@@ -209,9 +209,9 @@ def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=
         with st.container(key='hh_receipt_panel'):
             live_card(o,fetch)
             receipt_whatsapp(o,demo)
-    else:
-        if o['status']==STATES[0]:banner(header_image)
-        live_card(o,fetch)
+        return
+    if o['status']==STATES[0]:banner(header_image)
+    live_card(o,fetch)
     st.markdown('<div class="hh-pay-title">TOTAL A PAGAR</div><div class="hh-pay-total">'+html.escape(money(o['total']))+'</div>',unsafe_allow_html=True)
     with st.container(key='hh_confirm_pdf'):
         st.download_button('**PRESIONA AQUI PARA DESCARGAR TU** ORDEN DE COMPRA EN PDF',pdf,o['number']+'.pdf','application/pdf',key='hh_pdf_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
