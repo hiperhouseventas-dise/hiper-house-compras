@@ -7,7 +7,7 @@ from documents import pdf_order,png_order
 from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,list_fichas,read_ficha
 
 st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
-st.markdown('''<style>.hh-title{background:#171717;color:#ff7900;padding:14px;text-align:center;border-radius:8px;font-weight:850;letter-spacing:1px;font-size:24px}.hh-normal{color:#aaa;font-size:.85rem;position:relative;display:inline-block;margin-right:12px}.hh-normal:after{content:'';position:absolute;left:-2px;right:-2px;top:50%;height:1.4px;background:#aaa;transform:rotate(-13deg)}.hh-offer{color:#ed710c;font-size:1.05rem;font-weight:800}.hh-name{font-size:.93rem;font-weight:800}.hh-small{font-size:.82rem;line-height:1.35}.hh-sold{color:white;background:#c62828;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:.78rem}</style>''',unsafe_allow_html=True)
+st.markdown('''<style>.hh-title{background:#171717;color:#ff7900;padding:14px;text-align:center;border-radius:8px;font-weight:850;letter-spacing:1px;font-size:24px}.hh-title-purchase{font-family:Inter,"Arial Black",Arial,sans-serif;font-weight:900;font-size:clamp(1.65rem,5vw,2.15rem);line-height:1.15;letter-spacing:.5px}.hh-brand-info{color:#777;font-size:.875rem;line-height:1.25;margin:0}.hh-brand-info div{margin:0;padding:0}.hh-normal{color:#aaa;font-size:.85rem;position:relative;display:inline-block;margin-right:12px}.hh-normal:after{content:'';position:absolute;left:-2px;right:-2px;top:50%;height:1.4px;background:#aaa;transform:rotate(-13deg)}.hh-offer{color:#ed710c;font-size:1.05rem;font-weight:800}.hh-name{font-size:.93rem;font-weight:800}.hh-small{font-size:.82rem;line-height:1.35}.hh-sold{color:white;background:#c62828;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:.78rem}</style>''',unsafe_allow_html=True)
 def config(k,default=None):
     try:return st.secrets.get(k,default)
     except Exception:return default
@@ -25,11 +25,12 @@ if DEMO:
     if not store.catalog(True):
         for p in [('018-LAV','LAVASECADORAS','LAVA-SECADORA SAMSUNG 18 KG/11 KG (2 en 1)','WD18DB8995BZT2','18/11 Kg | Inverter',18600,9800),('012-TV','TELEVISORES','SMART TV LG 55” UHD 4K','EJEMPLO-TV','55 pulgadas | UHD',6000,4200),('025-REF','REFRIGERADORES','REFRIGERADOR MABE 370 L','EJEMPLO-REF','370 L | No Frost',5600,3900)]:store.save_product(dict(zip(['code','category','name','model','description','normal','offer'],p)))
 logo=get_asset(store,'logo');qr=get_asset(store,'qr')
-if logo:st.image(logo,width=180)
+if logo:st.image(logo,width=220)
 else:st.markdown('### HIPER HOUSE')
-st.caption('IMPORTADORA Y DISTRIBUIDORA DE EQUIPOS PARA EL HOGAR - HIPERHOUSE SRL | Nit 300 948 027')
-st.caption('📍 ORURO: Calle Bolivar #390 - Entre Av. Brasil y Rajka Bakovic  |  ☎ 78096999 | 62409595')
-def title(s):st.markdown(f'<div class="hh-title">{html.escape(s)}</div>',unsafe_allow_html=True)
+st.markdown('<div class="hh-brand-info"><div>IMPORTADORA Y DISTRIBUIDORA DE EQUIPOS PARA EL HOGAR - HIPERHOUSE SRL | Nit 300 948 027</div><div>📍 ORURO: Calle Bolivar #390 - Entre Av. Brasil y Rajka Bakovic &nbsp;|&nbsp; ☎ 78096999 | 62409595</div></div>',unsafe_allow_html=True)
+def title(s):
+    style='hh-title hh-title-purchase' if s=='SOLICITUD DE COMPRA' else 'hh-title'
+    st.markdown(f'<div class="{style}">{html.escape(s)}</div>',unsafe_allow_html=True)
 def status(o):
     s=o['status']; color='#a87900' if s==STATES[0] else '#d02020' if s in STATES[4:] else '#138939'
     val=html.escape(s)
@@ -43,8 +44,12 @@ def user_fields(prefix,old=None):
     for k,l in [('nombre','1. NOMBRES Y APELLIDOS: *'),('ci','2. CARNET DE IDENTIDAD: *'),('celular','3. NUMERO DE CELULAR/WHATSAPP: *'),('ciudad','4. CIUDAD: *')]:d[k]=st.text_input(l,value=old.get(k,''),key=prefix+k,max_chars=150)
     st.subheader('DATOS PARA LA FACTURA')
     for k,l in [('razon','5. RAZON SOCIAL o NOMBRE:'),('nit','6. NIT:')]:d[k]=st.text_input(l,value=old.get(k,''),key=prefix+k,max_chars=150)
-    st.subheader('INFORMACION PARA EL ENVIO GRATUITO')
-    labels={DELIVERY[0]:DELIVERY[0],DELIVERY[1]:DELIVERY[1]+' (El Cliente recoje en la Transportadora) — Tiempo de Entrega hasta 24 Horas',DELIVERY[2]:DELIVERY[2]+' (La Transportadora le entrega en su domicilio) — Tiempo de Entrega hasta 24 - 48 Horas'}
+    st.subheader('INFORMACION PARA EL ENVIO **:underline[GRATUITO]**')
+    labels={
+        DELIVERY[0]:DELIVERY[0],
+        DELIVERY[1]:DELIVERY[1]+' (El Cliente recoge en la Transportadora)  \n:red[Tiempo de Entrega hasta 24 Horas]',
+        DELIVERY[2]:DELIVERY[2]+' (La Transportadora le entrega en su domicilio)  \n:red[Tiempo de Entrega hasta 24 - 48 Horas]'
+    }
     d['modalidad']=st.radio('Seleccione una modalidad *',DELIVERY,index=DELIVERY.index(old['modalidad']) if old.get('modalidad') in DELIVERY else None,format_func=lambda x:labels[x],key=prefix+'modalidad') or ''
     d['destino']=st.text_input('7. CIUDAD DEL ENVIO: *',value=old.get('destino',''),key=prefix+'destino',max_chars=150)
     d['direccion']=st.text_area('8. DIRECCION DE ENTREGA:',value=old.get('direccion',''),key=prefix+'direccion',max_chars=500)
