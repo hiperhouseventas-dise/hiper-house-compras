@@ -79,7 +79,7 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     expiry_label='VALIDO POR 2 HORAS HASTA:' if expiry==original_expiry else 'VALIDEZ AMPLIADA HASTA:'
     expiry_text=expiry.astimezone(TZ).strftime('%d/%m/%Y | %H:%M Hrs.')
     red=colors.HexColor('#d00000')
-    right=[meta,Spacer(1,3),p(expiry_label,8.5,True,red),p(expiry_text,8.5,False,red),p('Versión: '+str(o['revision']),7.3)]
+    right=[meta,Spacer(1,3),p(expiry_label,8.5,True,red,align=2),p(expiry_text,8.5,False,red,align=2)]
     header=table([[left,'',right]],[leftw,8,rightw],[('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0),('VALIGN',(0,0),(-1,-1),'TOP')])
     story.extend([header,Spacer(1,7)])
     if demo:story.extend([p('DEMOSTRACIÓN — SIN VALIDEZ COMERCIAL',8,True,ORANGE,1),Spacer(1,4)])
@@ -117,7 +117,7 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     if status==STATES[0] and not o.get('receipt') and (qr or demo):
         payw=width*.59;qrw=width-payw-12
         instructions=[SectionBar('INSTRUCCIONES DE PAGO',payw,220),Spacer(1,6)]
-        steps=['Escanea el QR de pago con tu aplicación bancaria.','Realiza el pago por el monto total de <font color="#f26308"><b>'+esc(money(o['total']))+'</b></font>.','Carga un imagen de tu comprobante de pago, en el enlace privado de tu N° DE ORDEN : <font color="#f26308"><b>'+esc(o['number'])+'</b></font>, y avisanos por Whatsapp para agilizar tu envio.']
+        steps=['Escanea el QR de pago con tu aplicación bancaria.','Realiza el pago por el monto total de <font color="#f26308"><b>'+esc(money(o['total']))+'</b></font>.','Carga la imagen de tu comprobante de pago, en el enlace privado de tu N° DE ORDEN : <font color="#f26308"><b>'+esc(o['number'])+'</b></font>, y <b>avisanos por Whatsapp</b> para agilizar tu envio.']
         if demo:instructions.extend([p('DOCUMENTO DE PRUEBA — NO REALIZAR PAGOS',8,True,ORANGE),Spacer(1,3)])
         for idx,step in enumerate(steps,1):
             instructions.append(table([[p(str(idx),10,True,colors.white,1),p(step,9.5,markup=True)]],[20,payw-20],[('BACKGROUND',(0,0),(0,0),ORANGE),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),2),('BOTTOMPADDING',(0,0),(-1,-1),2)]));instructions.append(Spacer(1,3))
