@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 from sqlalchemy import (create_engine, MetaData, Table, Column, String, Integer, Text, LargeBinary, select, insert, update, func)
 from sqlalchemy.exc import IntegrityError
+from product_images import order_photo
 
 TZ=ZoneInfo('America/La_Paz')
 STATES=['PENDIENTE DE PAGO','PAGADO | EN PROCESO DE ENVIO','PAGADO | ENVIADO','ENTREGADO AL CLIENTE','VENCIDA','ANULADA']
@@ -65,7 +66,7 @@ class Store:
         with self.engine.connect() as c:
             q=select(products).order_by(products.c.category,products.c.name)
             return [dict(r) for r in c.execute(q if all else q.where(products.c.visible==1)).mappings()]
-    def save_product(self,p):
+    def save_product(self,p,create_only=False):
         d={k:str(p.get(k,'')).strip() for k in ['code','category','name','model','description','photo']}
         if not all(d[k] for k in ['code','category','name','model']): raise ValueError('Código, categoría, nombre y modelo son obligatorios.')
         if len(d['code'])>80 or len(d['category'])>120: raise ValueError('Código o categoría demasiado largo.')
@@ -73,7 +74,9 @@ class Store:
         if not 0<d['offer']<=d['normal']: raise ValueError('El precio de oferta debe ser positivo y no superar el normal.')
         d.update(available=int(bool(p.get('available',True))),visible=int(bool(p.get('visible',True))))
         with self.engine.begin() as c:
-            if c.execute(select(products.c.code).where(products.c.code==d['code'])).first(): c.execute(update(products).where(products.c.code==d['code']).values(**d))
+            if c.execute(select(products.c.code).where(products.c.code==d['code'])).first():
+                if create_only:raise ValueError('El código ya existe. Selecciona el producto para editarlo.')
+                c.execute(update(products).where(products.c.code==d['code']).values(**d))
             else: c.execute(insert(products).values(**d))
     def _items(self,c,cart,old=None):
         old={i['code']:i for i in (old or [])}; result=[]
@@ -84,7 +87,8 @@ class Store:
             p=c.execute(select(products).where(products.c.code==code).with_for_update()).mappings().first()
             if not p or not p['available'] or not p['visible']:
                 if code not in old or qty>old[code]['qty']: raise ValueError(f'Producto no disponible: {code}')
-            line=dict(old[code]) if code in old else {k:p[k] for k in ['code','name','model','description','offer']}
+            line=dict(old[code]) if code in old else {k:p[k] for k in ['code','name','model','description','offer','category']}
+            if code not in old:line['photo']=order_photo(p['photo'])
             line.update(qty=qty,subtotal=qty*line['offer']);result.append(line)
         if not result: raise ValueError('Selecciona al menos un producto.')
         total=sum(i['subtotal'] for i in result)
