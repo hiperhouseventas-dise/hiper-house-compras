@@ -296,6 +296,25 @@ def orders_admin():
     with st.expander('HISTORIAL'):
         for e in store.events(n):st.write(local(e['time'])+' | '+e['actor']+' | '+e['event'])
 
+def order_preview_admin():
+    from datetime import timedelta
+    from core import now, stamp
+    st.subheader('VISTA DE PRUEBA — ORDEN DE COMPRA')
+    st.info('Solo para revisar el diseño. No crea órdenes, no modifica productos ni consume números correlativos. El QR real no se incluye.')
+    mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,key='preview_delivery')
+    t=now()
+    items=[
+        dict(name='LAVADORA LG 19 KG',model='MODELO-EJEMPLO-LG',code='DEMO-LAV',description='Carga superior | Motor Inverter',qty=1,offer=450000,subtotal=450000),
+        dict(name='REFRIGERADOR SAMSUNG 350 L',model='MODELO-EJEMPLO-SAM',code='DEMO-REF',description='No Frost | Inverter',qty=1,offer=520000,subtotal=520000),
+    ]
+    customer=dict(nombre='CLIENTE DE PRUEBA',ci='0000000',celular='70000000',ciudad='Oruro',razon='CLIENTE DE PRUEBA',nit='0000000',modalidad=mode,destino='Cochabamba' if mode!=DELIVERY[0] else '',direccion='Av. Ejemplo #123' if mode==DELIVERY[2] else '')
+    o=dict(number='OC-DEMO-0000',status=STATES[0],created=stamp(t),expires=stamp(t+timedelta(hours=2)),revision=1,customer=customer,items=items,total=sum(i['subtotal'] for i in items),paid=0)
+    pdf=pdf_order(o,logo=logo,qr=None,demo=True)
+    png=png_order(pdf)
+    st.download_button('1. DESCARGAR ORDEN DE PRUEBA PDF',pdf,'orden_de_prueba.pdf','application/pdf',key='preview_pdf',use_container_width=True)
+    st.download_button('2. DESCARGAR ORDEN DE PRUEBA PNG',png,'orden_de_prueba.png','image/png',key='preview_png',use_container_width=True)
+    st.image(png,caption='Vista previa de la orden de compra de prueba',use_container_width=True)
+
 def settings_admin():
     st.subheader('CONFIGURACIÓN CORPORATIVA')
     for k,l in [('logo','LOGO ORIGINAL'),('qr','QR BANCARIO DE MONTO ABIERTO')]:
@@ -356,7 +375,8 @@ else:
         title(mode)
         if login():
             if st.sidebar.button('CERRAR SESIÓN'):st.session_state.pop('admin',None);st.rerun()
-            section=st.sidebar.radio('Administración',['Órdenes','Productos','Configuración'])
+            section=st.sidebar.radio('Administración',['Órdenes','Productos','Configuración','Orden de prueba'])
             if section=='Órdenes':orders_admin()
             elif section=='Productos':products_admin()
+            elif section=='Orden de prueba':order_preview_admin()
             else:settings_admin()
