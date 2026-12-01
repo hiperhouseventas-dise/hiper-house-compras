@@ -7,7 +7,61 @@ from documents import pdf_order,png_order
 from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,list_fichas,read_ficha
 
 st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
-st.markdown('''<style>.hh-title{background:#171717;color:#ff7900;padding:14px;text-align:center;border-radius:8px;font-weight:850;letter-spacing:1px;font-size:24px}.hh-title-purchase{font-family:Inter,"Arial Black",Arial,sans-serif;font-weight:900;font-size:clamp(1.65rem,5vw,2.15rem);line-height:1.15;letter-spacing:.5px}.hh-brand-info{color:#777;font-size:.875rem;line-height:1.25;margin:0}.hh-brand-info div{margin:0;padding:0}.hh-normal{color:#aaa;font-size:.85rem;position:relative;display:inline-block;margin-right:12px}.hh-normal:after{content:'';position:absolute;left:-2px;right:-2px;top:50%;height:1.4px;background:#aaa;transform:rotate(-13deg)}.hh-offer{color:#ed710c;font-size:1.05rem;font-weight:800}.hh-name{font-size:.93rem;font-weight:800}.hh-small{font-size:.82rem;line-height:1.35}.hh-sold{color:white;background:#c62828;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:.78rem}input[placeholder="OBLIGATORIO"]::placeholder,input[placeholder="OPCIONAL"]::placeholder,textarea[placeholder="OBLIGATORIO"]::placeholder,textarea[placeholder="OPCIONAL"]::placeholder{color:#d0d0d0!important;opacity:1;font-size:.70rem;font-weight:400;letter-spacing:0}.st-key-hh_generate_order button{background-color:#20d600!important;border:1px solid #20d600!important;color:#fff!important;min-height:3.5rem;padding:.85rem 1rem;white-space:normal}.st-key-hh_generate_order button p{color:#fff!important;font-size:clamp(1rem,3vw,1.2rem)!important;font-weight:800!important;line-height:1.25;text-shadow:0 1px 2px rgba(0,0,0,.42)}.st-key-hh_generate_order button:not(:disabled):hover{background-color:#17bc00!important;border-color:#17bc00!important}.st-key-hh_generate_order button:disabled{opacity:.65;cursor:not-allowed}</style>''',unsafe_allow_html=True)
+st.markdown('''<style>@import url('https://fonts.googleapis.com/css2?family=Inter:wght@900&display=swap');.hh-title{background:#171717;color:#ff7900;padding:14px;text-align:center;border-radius:8px;font-weight:850;letter-spacing:1px;font-size:24px}.hh-title-purchase{font-family:Inter,"Arial Black",Arial,sans-serif;font-weight:900;font-size:clamp(1.65rem,5vw,2.15rem);line-height:1.15;letter-spacing:.5px}.hh-brand-info{color:#777;font-size:.875rem;line-height:1.25;margin:0}.hh-brand-info div{margin:0;padding:0}.hh-normal{color:#aaa;font-size:.85rem;position:relative;display:inline-block;margin-right:12px}.hh-normal:after{content:'';position:absolute;left:-2px;right:-2px;top:50%;height:1.4px;background:#aaa;transform:rotate(-13deg)}.hh-offer{color:#ed710c;font-size:1.05rem;font-weight:800}.hh-name{font-size:.93rem;font-weight:800}.hh-small{font-size:.82rem;line-height:1.35}.hh-sold{color:white;background:#c62828;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:.78rem}input[placeholder="OBLIGATORIO"]::placeholder,input[placeholder="OPCIONAL"]::placeholder,textarea[placeholder="OBLIGATORIO"]::placeholder,textarea[placeholder="OPCIONAL"]::placeholder{color:#d0d0d0!important;opacity:1;font-size:.70rem;font-weight:400;letter-spacing:0}
+.st-key-hh_generate_order{padding:5px 2px 16px}
+.st-key-hh_generate_order button{
+    font-family:'Inter','Arial Black',Arial,sans-serif!important;
+    color:#fff!important;
+    background:linear-gradient(180deg,rgba(255,255,255,.58) 0%,rgba(255,255,255,.14) 43%,transparent 44%),linear-gradient(180deg,#8bff36 0%,#3cf300 43%,#22ce00 78%,#139a00 100%)!important;
+    border:2px solid #25a600!important;
+    border-radius:18px!important;
+    box-shadow:inset 0 2px 2px rgba(255,255,255,.9),inset 0 -3px 5px rgba(0,70,0,.3),0 8px 0 #086500,0 12px 13px rgba(0,0,0,.24);
+    min-height:5.2rem;
+    padding:.65rem .7rem;
+    white-space:normal!important;
+    text-align:center;
+    transition:filter .15s,transform .15s,box-shadow .15s;
+}
+.st-key-hh_generate_order button p{
+    font-family:'Inter','Arial Black',Arial,sans-serif!important;
+    font-size:clamp(.88rem,2.6vw,1.24rem)!important;
+    font-weight:900!important;
+    color:#fff!important;
+    line-height:1.28!important;
+    margin:0!important;
+    white-space:normal!important;
+    text-align:center;
+    -webkit-text-stroke:.6px #111;
+    paint-order:stroke fill;
+    text-shadow:0 1px 1px rgba(0,0,0,.32);
+}
+.st-key-hh_generate_order button strong{
+    display:block;
+    font-family:inherit!important;
+    color:#ffed00!important;
+    font-weight:900!important;
+    font-size:clamp(1.1rem,3.5vw,1.65rem)!important;
+    line-height:1.2!important;
+    margin-bottom:3px;
+    -webkit-text-stroke:.6px #111;
+    paint-order:stroke fill;
+}
+@keyframes hh-order-press{
+    0%,64%,90%,100%{transform:translateY(0);box-shadow:inset 0 2px 2px rgba(255,255,255,.9),inset 0 -3px 5px rgba(0,70,0,.3),0 8px 0 #086500,0 12px 13px rgba(0,0,0,.24)}
+    76%{transform:translateY(5px);box-shadow:inset 0 2px 2px rgba(255,255,255,.9),inset 0 -3px 5px rgba(0,70,0,.3),0 3px 0 #086500,0 5px 6px rgba(0,0,0,.20)}
+}
+.st-key-hh_generate_order button:not(:disabled){animation:hh-order-press 2.5s ease-in-out infinite}
+.st-key-hh_generate_order button:not(:disabled):hover{filter:brightness(1.09)}
+.st-key-hh_generate_order button:not(:disabled):active{
+    animation:none!important;transform:translateY(6px);
+    box-shadow:inset 0 2px 2px rgba(255,255,255,.8),0 2px 0 #086500,0 4px 5px rgba(0,0,0,.18)!important
+}
+.st-key-hh_generate_order button:focus-visible{outline:3px solid #174d00;outline-offset:4px}
+.st-key-hh_generate_order button:disabled{animation:none;opacity:.65;cursor:not-allowed}
+@media(prefers-reduced-motion:reduce){
+    .st-key-hh_generate_order button{animation:none!important;transition:none!important}
+}
+</style>''',unsafe_allow_html=True)
 def config(k,default=None):
     try:return st.secrets.get(k,default)
     except Exception:return default
@@ -293,7 +347,7 @@ else:
         ready=(config('accept_orders',False) is True and bool(logo and qr and config('public_url'))) or DEMO
         if not ready:st.info('La tienda todavía está en configuración. No se reciben pedidos.')
         with st.container(key='hh_generate_order'):
-            generate_order=st.button('PRESIONA AQUI PARA GENERAR TU ORDEN DE COMPRA',type='primary',disabled=not cart or not ready,use_container_width=True)
+            generate_order=st.button('**PRESIONA AQUI** PARA GENERAR TU ORDEN DE COMPRA',type='primary',disabled=not cart or not ready,use_container_width=True)
         if generate_order:
             try:
                 n,token=store.create(d,cart);st.query_params.update(orden=n,acceso=token);side_effect('Nueva solicitud',store.get(n,token));st.session_state.pop('newcart',None);st.rerun()
