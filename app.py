@@ -4,6 +4,7 @@ from PIL import Image
 from openpyxl import Workbook, load_workbook
 from core import Store, STATES, DELIVERY, money, local, cents, get_asset, put_asset
 from documents import pdf_order,png_order
+from confirmation import purchase_screen
 from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,list_fichas,read_ficha
 
 st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
@@ -165,6 +166,27 @@ def side_effect(event,o):
     if failures:st.session_state['notice']='Orden guardada en la base de datos. No se completó: '+', '.join(failures)+'. Revisa la configuración.'
 
 def show_order(o,token=None,admin=False):
+    if not admin:
+        from urllib.parse import quote
+        def fetch_current():
+            return store.get(o['number'],token)
+        def submit_receipt(up):
+            store.receipt(o['number'],token,up.getvalue(),up.type,o['revision'])
+            side_effect('Comprobante recibido',store.get(o['number'],token))
+        pdf,png=docs(o)
+        purchase_screen(o,pdf,png,header_image=get_asset(store,'confirmation_banner'),bank_qr=qr,fetch=fetch_current,submit=submit_receipt if not DEMO else None,demo=DEMO)
+        base=str(config('public_url','')).rstrip('/')
+        link=f'{base}/?orden={o["number"]}&acceso={token}' if base else f'?orden={o["number"]}&acceso={token}'
+        st.info('Guarda este enlace privado para volver a consultar tu orden. No lo compartas con terceros.')
+        st.code(link,language=None)
+        if not DEMO:
+            msg=quote('Hola HIPER HOUSE. Deseo consultar mi orden '+o['number']+'.')
+            st.link_button('AVISANOS POR WHATSAPP — 78096999','https://wa.me/59178096999?text='+msg,use_container_width=True)
+            st.link_button('AVISANOS POR WHATSAPP — 62409595','https://wa.me/59162409595?text='+msg,use_container_width=True)
+        if o['status']==STATES[0] and not o.get('receipt'):
+            with st.expander('MODIFICAR ORDEN DE COMPRA'):
+                edit_ui(o,token,False)
+        return
     st.subheader(o['number']);status(o);st.caption('Fecha y hora de registro: '+local(o['created'])+' | Vence: '+local(o['expires'])+' | Versión: '+str(o['revision']))
     for i in o['items']:st.write(f"{i['qty']} × {i['name']} · {i['code']} · {money(i['subtotal'])}")
     st.markdown('### TOTAL: '+money(o['total']))
@@ -173,20 +195,6 @@ def show_order(o,token=None,admin=False):
         st.download_button('1. DESCARGAR PDF',pdf,o['number']+'.pdf','application/pdf',key='pdf'+o['number'],use_container_width=True)
         st.download_button('2. DESCARGAR PNG',png,o['number']+'.png','image/png',key='png'+o['number'],use_container_width=True)
         st.image(png,use_container_width=True)
-    if not admin:
-        base=str(config('public_url','')).rstrip('/')
-        link=f'{base}/?orden={o["number"]}&acceso={token}' if base else f'?orden={o["number"]}&acceso={token}'
-        st.info('Guarda este enlace privado para volver a consultar o modificar tu orden. No lo compartas con terceros.')
-        st.code(link,language=None)
-        if o['status']==STATES[0] and not o.get('receipt'):
-            if qr and not DEMO:st.image(qr,width=160);st.caption('QR bancario HIPER HOUSE. Paga el total de tu orden.')
-            else:st.warning('QR bancario aún no configurado. No realizar pagos.')
-            up=st.file_uploader('SUBIR COMPROBANTE DE PAGO',type=['pdf','png','jpg','jpeg'],key='receipt'+o['number'])
-            if st.button('ENVIAR COMPROBANTE',disabled=up is None or not qr or DEMO):
-                try:store.receipt(o['number'],token,up.getvalue(),up.type,o['revision']);side_effect('Comprobante recibido',store.get(o['number'],token));st.rerun()
-                except (ValueError,PermissionError) as e:st.error(str(e))
-            with st.expander('MODIFICAR ORDEN DE COMPRA'):
-                edit_ui(o,token,False)
 
 def edit_ui(o,token=None,admin=False):
     pre=('adm' if admin else 'cli')+o['number']+str(o['revision']);d=user_fields(pre,o['customer']);cart=cart_ui(pre,{i['code']:i['qty'] for i in o['items']},{i['code']:i for i in o['items']})
@@ -296,13 +304,20 @@ def orders_admin():
     with st.expander('HISTORIAL'):
         for e in store.events(n):st.write(local(e['time'])+' | '+e['actor']+' | '+e['event'])
 
-def order_preview_admin():
+def order_preview_admin(confirmation=False):
     from datetime import timedelta
     from core import now, stamp
-    st.subheader('VISTA DE PRUEBA — ORDEN DE COMPRA')
+    st.subheader('VISTA DE PRUEBA — CONFIRMACIÓN DE COMPRA' if confirmation else 'VISTA DE PRUEBA — ORDEN DE COMPRA')
     st.info('Solo para revisar el diseño. No crea órdenes, no modifica productos ni consume números correlativos. El QR real no se incluye.')
     mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,key='preview_delivery')
-    t=now()
+    if confirmation:
+        if st.button('REINICIAR CONTADOR DE PRUEBA',key='reset_confirmation_demo'):
+            st.session_state.pop('confirmation_demo_created',None)
+        if 'confirmation_demo_created' not in st.session_state:
+            st.session_state['confirmation_demo_created']=now()
+        t=st.session_state['confirmation_demo_created']
+    else:
+        t=now()
     items=[
         dict(name='LAVASECADORA SAMSUNG 11 KG / 7 KG',category='Línea Blanca',model='MODELO-EJEMPLO-SAM',code='DEMO-LAV',description='Lavado y secado',qty=1,offer=689000,subtotal=689000),
         dict(name='TELEVISOR LG 55” 4K UHD SMART TV',category='Televisores',model='MODELO-EJEMPLO-LG',code='DEMO-TV',description='Smart TV UHD 4K',qty=1,offer=425000,subtotal=425000),
@@ -312,16 +327,22 @@ def order_preview_admin():
     o=dict(number='OC-DEMO-0000',status=STATES[0],created=stamp(t),expires=stamp(t+timedelta(hours=2)),revision=1,customer=customer,items=items,total=sum(i['subtotal'] for i in items),paid=0)
     pdf=pdf_order(o,logo=logo,qr=None,demo=True)
     png=png_order(pdf)
+    if confirmation:
+        purchase_screen(o,pdf,png,header_image=get_asset(store,'confirmation_banner'),demo=True)
+        return
     st.download_button('1. DESCARGAR ORDEN DE PRUEBA PDF',pdf,'orden_de_prueba.pdf','application/pdf',key='preview_pdf',use_container_width=True)
     st.download_button('2. DESCARGAR ORDEN DE PRUEBA PNG',png,'orden_de_prueba.png','image/png',key='preview_png',use_container_width=True)
     st.image(png,caption='Vista previa de la orden de compra de prueba',use_container_width=True)
 
 def settings_admin():
     st.subheader('CONFIGURACIÓN CORPORATIVA')
-    for k,l in [('logo','LOGO ORIGINAL'),('qr','QR BANCARIO DE MONTO ABIERTO')]:
+    for k,l in [('logo','LOGO ORIGINAL'),('qr','QR BANCARIO DE MONTO ABIERTO'),('confirmation_banner','ENCABEZADO DE CONFIRMACIÓN DE COMPRA')]:
         cur=get_asset(store,k)
-        if cur:st.image(cur,width=160)
-        up=st.file_uploader(l,type=['png','jpg','jpeg'],key=k)
+        if cur:
+            if k=='confirmation_banner':
+                with Image.open(io.BytesIO(cur)) as im:st.image(im.copy(),use_container_width=True)
+            else:st.image(cur,width=160)
+        up=st.file_uploader(l,type=['png','jpg','jpeg','webp'] if k=='confirmation_banner' else ['png','jpg','jpeg'],key=k)
         if st.button('GUARDAR '+l,disabled=up is None):
             try:
                 with Image.open(io.BytesIO(up.getvalue())) as im:im.verify()
@@ -353,7 +374,6 @@ notice=st.session_state.pop('notice',None)
 if notice:st.warning(notice)
 n=st.query_params.get('orden');token=st.query_params.get('acceso')
 if n and token:
-    title('CONSULTAR ORDEN DE COMPRA')
     try:show_order(store.get(n,token),token)
     except PermissionError:st.error('Enlace inválido o no autorizado.')
     if st.button('NUEVA SOLICITUD'):
@@ -376,8 +396,9 @@ else:
         title(mode)
         if login():
             if st.sidebar.button('CERRAR SESIÓN'):st.session_state.pop('admin',None);st.rerun()
-            section=st.sidebar.radio('Administración',['Órdenes','Productos','Configuración','Orden de prueba'])
+            section=st.sidebar.radio('Administración',['Órdenes','Productos','Configuración','Orden de prueba','Confirmación de prueba'])
             if section=='Órdenes':orders_admin()
             elif section=='Productos':products_admin()
             elif section=='Orden de prueba':order_preview_admin()
+            elif section=='Confirmación de prueba':order_preview_admin(confirmation=True)
             else:settings_admin()
