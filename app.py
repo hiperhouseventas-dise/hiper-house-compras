@@ -57,6 +57,42 @@ st.markdown('''<style>@import url('https://fonts.googleapis.com/css2?family=Inte
 @media(prefers-reduced-motion:reduce){
     [class*="st-key-hh_customer_product_actions_"] [data-testid="stButton"] button{transition:none!important}
 }
+/* Orange 3D elegant finish button, scoped to the customer form. */
+.st-key-hh_finalize_category_btn{padding:4px 0 12px}
+.st-key-hh_finalize_category_btn [data-testid="stButton"] button{
+    background:linear-gradient(180deg,rgba(255,255,255,.32) 0%,rgba(255,255,255,.08) 42%,transparent 43%),linear-gradient(180deg,#ffb64f 0%,#ff8900 45%,#e36100 100%)!important;
+    border:2px solid #db6500!important;
+    border-radius:12px!important;
+    min-height:3.1rem;
+    padding:.48rem .7rem;
+    color:#fff!important;
+    font-family:Inter,"Arial Black",Arial,sans-serif!important;
+    font-weight:900!important;
+    box-shadow:inset 0 2px 2px rgba(255,255,255,.8),inset 0 -3px 4px rgba(120,40,0,.2),0 5px 0 #ac4500,0 8px 10px rgba(0,0,0,.18)!important;
+    transition:filter .15s,transform .15s,box-shadow .15s;
+}
+.st-key-hh_finalize_category_btn [data-testid="stButton"] button p{
+    font-family:Inter,"Arial Black",Arial,sans-serif!important;
+    font-size:clamp(.85rem,2.6vw,1.05rem)!important;
+    font-weight:900!important;
+    color:#fff!important;
+    line-height:1.2!important;
+    text-align:center;
+    white-space:normal!important;
+    margin:0!important;
+    -webkit-text-stroke:.45px #993900;
+    paint-order:stroke fill;
+    text-shadow:0 1px 0 #993900,0 2px 0 #993900,0 3px 3px rgba(0,0,0,.22);
+}
+.st-key-hh_finalize_category_btn [data-testid="stButton"] button:not(:disabled):hover{filter:brightness(1.08)}
+.st-key-hh_finalize_category_btn [data-testid="stButton"] button:not(:disabled):active{
+    transform:translateY(4px);
+    box-shadow:inset 0 2px 2px rgba(255,255,255,.75),0 1px 0 #ac4500,0 3px 4px rgba(0,0,0,.18)!important;
+}
+.st-key-hh_finalize_category_btn [data-testid="stButton"] button:focus-visible{outline:3px solid #7a2f00;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){
+    .st-key-hh_finalize_category_btn [data-testid="stButton"] button{transition:none!important}
+}
 .st-key-hh_generate_order{padding:5px 2px 16px}
 .st-key-hh_generate_order button{
     font-family:'Inter','Arial Black',Arial,sans-serif!important;
@@ -194,7 +230,8 @@ def cart_ui(prefix,initial=None,original=None):
                             if st.button('AGREGAR AL CARRITO',key=prefix+'add'+p['code'],use_container_width=True):
                                 cart[p['code']]=min(10000,cart.get(p['code'],0)+q);st.session_state[prefix+'cartqty'+p['code']]=cart[p['code']];st.rerun()
         def close():st.session_state[prefix+'cat']='— Seleccionar categoría —'
-        st.button('FINALIZAR SELECCIÓN DE CATEGORÍA',key=prefix+'close',on_click=close,use_container_width=True)
+        with st.container(key='hh_finalize_category_btn' if prefix=='new' else None):
+            st.button('FINALIZAR SELECCIÓN DE CATEGORÍA',key=prefix+'close',on_click=close,use_container_width=True)
     st.subheader('MI CARRITO DE COMPRAS')
     if not cart:st.caption('Aún no has seleccionado productos.')
     for code in list(cart):
