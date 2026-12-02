@@ -140,7 +140,7 @@ def cart_ui(prefix,initial=None,original=None):
                 a,b=st.columns([1,4]);
                 with a:product_img(p['photo'])
                 with b:
-                    st.markdown(f'<div class="hh-name">{html.escape(p["name"])}</div><div class="hh-small">{html.escape(p["description"])}<br>Modelo: #{html.escape(p["model"])}<br>Cod. Producto: {html.escape(p["code"])}</div><span class="hh-normal">{money(p["normal"])}</span><span class="hh-offer">{money(p["offer"])}</span>',unsafe_allow_html=True)
+                    st.markdown(f'<div class="hh-name">{html.escape(p["name"])}</div><div class="hh-small">{html.escape(p["description"])}<br><span style="color:#d00000">Modelo: #{html.escape(p["model"])}<br>Cod. Producto: {html.escape(p["code"])}</span></div><span class="hh-normal">{money(p["normal"])}</span><span class="hh-offer">{money(p["offer"])}</span>',unsafe_allow_html=True)
                     if not p['available']:st.markdown('<span class="hh-sold">AGOTADO</span>',unsafe_allow_html=True)
                     else:
                         q=st.number_input('Cantidad',min_value=1,max_value=10000,value=1,step=1,key=prefix+'q'+p['code'])
@@ -152,7 +152,7 @@ def cart_ui(prefix,initial=None,original=None):
     if not cart:st.caption('Aún no has seleccionado productos.')
     for code in list(cart):
         p=(original or {}).get(code) or by.get(code) or {'name':code,'offer':0}; a,b,c=st.columns([4,2,1])
-        a.write(p['name']);a.caption(code+' · '+money(p['offer']))
+        a.write(p['name']);a.markdown(f'<div class="hh-small"><span style="color:#d00000">{html.escape(code)}</span> · <span style="color:#777">{money(p["offer"])}</span></div>',unsafe_allow_html=True)
         q=b.number_input('Cantidad',min_value=1,max_value=10000,value=int(cart[code]),key=prefix+'cartqty'+code,label_visibility='collapsed');cart[code]=q
         if c.button('✕',key=prefix+'rm'+code):cart.pop(code);st.session_state.pop(prefix+'cartqty'+code,None);st.rerun()
     st.caption('ENVÍO GRATUITO · Bs. 0')
