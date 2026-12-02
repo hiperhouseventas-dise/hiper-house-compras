@@ -234,6 +234,13 @@ def cart_ui(prefix,initial=None,original=None):
     if key not in st.session_state:st.session_state[key]=dict(initial or {})
     cart=st.session_state[key]; ps=store.catalog(); by={p['code']:p for p in ps}; old=initial or {}; cats=sorted({p['category'] for p in ps})
     is_purchase=prefix=='new'
+    if is_purchase:
+        # Natural ascending product-code order, independent of registration date or name.
+        def product_code_key(p):
+            code=p['code'].strip().casefold()
+            parts=re.split(r'(\d+)',code)
+            return (tuple((0,int(part)) if part.isdigit() else (1,part) for part in parts),code)
+        ps=sorted(ps,key=product_code_key)
     reviewing=is_purchase and bool(st.session_state.get(prefix+'review_cart',False)) and bool(cart)
     if not reviewing:
         st.subheader('SELECCIONA TUS PRODUCTOS')
