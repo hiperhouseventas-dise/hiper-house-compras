@@ -411,8 +411,30 @@ def order_preview_admin(confirmation=False,tracking=False):
         dict(name='TELEVISOR LG 55” 4K UHD SMART TV',category='Televisores',model='MODELO-EJEMPLO-LG',code='DEMO-TV',description='Smart TV UHD 4K',qty=1,offer=425000,subtotal=425000),
         dict(name='REFRIGERADOR MABE 300 L',category='Refrigeración',model='MODELO-EJEMPLO-MABE',code='DEMO-REF',description='No Frost',qty=1,offer=539000,subtotal=539000),
     ]
+    real_catalog_preview=False
+    if not confirmation and not tracking:
+        from product_images import order_photo
+        source=st.radio('Productos de la orden de prueba',['PRODUCTOS REALES DEL CATÁLOGO','PRODUCTOS FICTICIOS'],key='preview_order_source_v2')
+        if source=='PRODUCTOS REALES DEL CATÁLOGO':
+            real_catalog_preview=True
+            ps=[p for p in store.catalog() if p['available']]
+            if not ps:
+                st.info('No hay productos visibles y disponibles. Selecciona productos ficticios para continuar.')
+                return
+            by={p['code']:p for p in ps}
+            selected=st.multiselect('Selecciona productos para la orden de prueba',list(by),default=list(by)[:3],format_func=lambda code:code+' · '+by[code]['name'],key='preview_real_products_v2')
+            if not selected:
+                st.info('Selecciona al menos un producto para visualizar la orden.')
+                return
+            items=[]
+            for code in selected:
+                p=by[code]
+                qty=st.number_input('Cantidad · '+p['name'],min_value=1,max_value=100,value=1,step=1,key='preview_real_qty_'+code)
+                items.append(dict(code=code,name=p['name'],model=p['model'],category=p['category'],description=p['description'],offer=p['offer'],photo=order_photo(p['photo']),qty=qty,subtotal=p['offer']*qty))
+            st.caption('Se usan las imágenes y precios de oferta actuales del catálogo. No se registra ninguna venta.')
     customer=dict(nombre='CLIENTE DE PRUEBA',ci='0000000',celular='70000000',ciudad='Oruro',razon='CLIENTE DE PRUEBA',nit='0000000',modalidad=mode,destino='Cochabamba' if mode!=DELIVERY[0] else '',direccion='Av. Ejemplo #123' if mode==DELIVERY[2] else '')
     o=dict(number='OC-DEMO-0000',status=STATES[0],created=stamp(t),expires=stamp(t+timedelta(hours=2)),revision=1,customer=customer,items=items,total=sum(i['subtotal'] for i in items),paid=0)
+    if real_catalog_preview:o['real_catalog_preview']=True
     if confirmation:
         if st.session_state.get('confirmation_demo_receipt',False):
             o['receipt']=True
