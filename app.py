@@ -93,6 +93,28 @@ st.markdown('''<style>@import url('https://fonts.googleapis.com/css2?family=Inte
 @media(prefers-reduced-motion:reduce){
     .st-key-hh_finalize_category_btn [data-testid="stButton"] button{transition:none!important}
 }
+/* Navigation buttons for the customer purchase form. */
+.st-key-hh_finalize_category_btn [data-testid="stVerticalBlock"],
+.st-key-hh_review_cart_btn [data-testid="stVerticalBlock"]{gap:.2rem!important}
+.hh-purchase-choice-hint{color:inherit;font-family:Inter,Arial,sans-serif;font-size:clamp(.78rem,2.4vw,.9rem);line-height:1.25;font-weight:900;text-align:center;margin:0;padding:0 0 2px}
+.st-key-hh_review_cart_btn{padding:4px 0 12px}
+.st-key-hh_review_cart_btn [data-testid="stButton"] button{
+    background:linear-gradient(180deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,.05) 42%,transparent 43%),linear-gradient(180deg,#555 0%,#282828 48%,#171717 100%)!important;
+    border:2px solid #111!important;border-radius:12px!important;min-height:3.1rem;padding:.48rem .7rem;color:#fff!important;
+    font-family:Inter,"Arial Black",Arial,sans-serif!important;font-weight:900!important;
+    box-shadow:inset 0 2px 2px rgba(255,255,255,.25),0 5px 0 #050505,0 8px 10px rgba(0,0,0,.22)!important;
+    transition:filter .15s,transform .15s,box-shadow .15s;
+}
+.st-key-hh_review_cart_btn [data-testid="stButton"] button p{
+    font-family:Inter,"Arial Black",Arial,sans-serif!important;font-size:clamp(.85rem,2.6vw,1.05rem)!important;font-weight:900!important;
+    color:#fff!important;line-height:1.2!important;text-align:center;white-space:normal!important;margin:0!important;
+    -webkit-text-stroke:.45px #111;paint-order:stroke fill;text-shadow:0 1px 0 #000,0 2px 0 #000,0 3px 3px rgba(0,0,0,.45);
+}
+.st-key-hh_review_cart_btn [data-testid="stButton"] button:not(:disabled):hover{filter:brightness(1.14)}
+.st-key-hh_review_cart_btn [data-testid="stButton"] button:not(:disabled):active{transform:translateY(4px);box-shadow:inset 0 2px 2px rgba(255,255,255,.25),0 1px 0 #050505,0 3px 4px rgba(0,0,0,.18)!important}
+.st-key-hh_review_cart_btn [data-testid="stButton"] button:focus-visible{outline:3px solid #ef710c;outline-offset:3px}
+.st-key-hh_review_cart_btn [data-testid="stButton"] button:disabled{opacity:.5;cursor:not-allowed}
+@media(prefers-reduced-motion:reduce){.st-key-hh_review_cart_btn [data-testid="stButton"] button{transition:none!important}}
 .st-key-hh_generate_order{padding:5px 2px 16px}
 .st-key-hh_generate_order button{
     font-family:'Inter','Arial Black',Arial,sans-serif!important;
@@ -211,8 +233,13 @@ def cart_ui(prefix,initial=None,original=None):
     key=prefix+'cart'
     if key not in st.session_state:st.session_state[key]=dict(initial or {})
     cart=st.session_state[key]; ps=store.catalog(); by={p['code']:p for p in ps}; old=initial or {}; cats=sorted({p['category'] for p in ps})
-    st.subheader('SELECCIONA TUS PRODUCTOS')
-    cat=st.selectbox('Categoría', ['— Seleccionar categoría —']+cats,key=prefix+'cat')
+    is_purchase=prefix=='new'
+    reviewing=is_purchase and bool(st.session_state.get(prefix+'review_cart',False)) and bool(cart)
+    if not reviewing:
+        st.subheader('SELECCIONA TUS PRODUCTOS')
+        cat=st.selectbox('Categoría', ['— Seleccionar categoría —']+cats,key=prefix+'cat')
+    else:
+        cat='— Seleccionar categoría —'
     if cat in cats:
         search=st.text_input('Buscar por modelo, nombre o código',key=prefix+'search').lower().strip()
         for p in [p for p in ps if p['category']==cat and (not search or search in ' '.join([p['name'],p['model'],p['code']]).lower())]:
@@ -228,17 +255,49 @@ def cart_ui(prefix,initial=None,original=None):
                         with st.container(key=action_key):
                             q=st.number_input('CANTIDAD' if customer_form else 'Cantidad',min_value=1,max_value=10000,value=1,step=1,key=prefix+'q'+p['code'])
                             if st.button('AGREGAR AL CARRITO',key=prefix+'add'+p['code'],use_container_width=True):
-                                cart[p['code']]=min(10000,cart.get(p['code'],0)+q);st.session_state[prefix+'cartqty'+p['code']]=cart[p['code']];st.rerun()
-        def close():st.session_state[prefix+'cat']='— Seleccionar categoría —'
-        with st.container(key='hh_finalize_category_btn' if prefix=='new' else None):
+                                cart[p['code']]=min(10000,cart.get(p['code'],0)+q)
+                                st.session_state[prefix+'cartqty'+p['code']]=cart[p['code']]
+                                if is_purchase:st.session_state[prefix+'added_product']=p['name']
+                                st.rerun()
+        if not is_purchase:
+            def close():st.session_state[prefix+'cat']='— Seleccionar categoría —'
             st.button('FINALIZAR SELECCIÓN DE CATEGORÍA',key=prefix+'close',on_click=close,use_container_width=True)
+    if is_purchase:
+        added=st.session_state.pop(prefix+'added_product',None)
+        if added:
+            st.success('¡PRODUCTO AGREGADO CON ÉXITO! '+added+'. Puedes continuar comprando en esta u otras categorías.')
+        units=sum(int(qty) for qty in cart.values())
+        if cart:
+            st.markdown('**🛒 Ya tienes '+str(units)+(' producto' if units==1 else ' productos')+' en tu carrito.**')
+        def continue_shopping():
+            st.session_state[prefix+'review_cart']=False
+            st.session_state[prefix+'cat']='— Seleccionar categoría —'
+            st.session_state.pop(prefix+'search',None)
+        def review_cart():
+            st.session_state[prefix+'review_cart']=True
+            st.session_state[prefix+'cat']='— Seleccionar categoría —'
+            st.session_state.pop(prefix+'search',None)
+        if cat in cats or cart:
+            with st.container(key='hh_finalize_category_btn'):
+                st.markdown('<div class="hh-purchase-choice-hint">SI DESEAS COMPRAR OTRO PRODUCTO DE OTRA CATEGORIA, PRESIONA AQUI:</div>',unsafe_allow_html=True)
+                st.button('SEGUIR COMPRANDO',key=prefix+'close',on_click=continue_shopping,use_container_width=True)
+            if not reviewing:
+                with st.container(key='hh_review_cart_btn'):
+                    st.markdown('<div class="hh-purchase-choice-hint">SI YA ESCOGISTE TODOS TUS PRODUCTOS PRESIONA AQUI:</div>',unsafe_allow_html=True)
+                    st.button('REVISAR PRODUCTOS Y CONCRETAR COMPRA',key=prefix+'review_button',on_click=review_cart,disabled=not cart,use_container_width=True)
+        if reviewing:
+            st.caption('Revisa las cantidades y el total de tu carrito. Cuando esté todo correcto, genera tu orden de compra con el botón verde de abajo.')
     st.subheader('MI CARRITO DE COMPRAS')
     if not cart:st.caption('Aún no has seleccionado productos.')
     for code in list(cart):
         p=(original or {}).get(code) or by.get(code) or {'name':code,'offer':0}; a,b,c=st.columns([4,2,1])
         a.write(p['name']);a.markdown(f'<div class="hh-small"><span style="color:#d00000">{html.escape(code)}</span> · <span style="color:#777">{money(p["offer"])}</span></div>',unsafe_allow_html=True)
         q=b.number_input('Cantidad',min_value=1,max_value=10000,value=int(cart[code]),key=prefix+'cartqty'+code,label_visibility='collapsed');cart[code]=q
-        if c.button('✕',key=prefix+'rm'+code):cart.pop(code);st.session_state.pop(prefix+'cartqty'+code,None);st.rerun()
+        if c.button('✕',key=prefix+'rm'+code):
+            cart.pop(code)
+            st.session_state.pop(prefix+'cartqty'+code,None)
+            if is_purchase and not cart:st.session_state[prefix+'review_cart']=False
+            st.rerun()
     st.caption('ENVÍO GRATUITO · Bs. 0')
     st.markdown(f'### TOTAL A PAGAR: {money(sum(((original or {}).get(c) or by.get(c,{})).get("offer",0)*q for c,q in cart.items()))}')
     if initial:st.caption('Se conservan los precios originales de los productos existentes.')
