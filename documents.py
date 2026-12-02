@@ -99,10 +99,10 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     for i in o['items']:
         name=i['name'];kind='tv' if 'TELEVIS' in name.upper() else 'fridge' if 'REFRIG' in name.upper() else 'washer'
         thumb=None
-        if demo:thumb=DemoProduct(kind)
-        elif str(i.get('photo','')).startswith('data:image/'):
+        if str(i.get('photo','')).startswith('data:image/png;base64,'):
             try:thumb=image(base64.b64decode(i['photo'].split(',',1)[1],validate=True),43,39)
             except Exception:pass
+        if thumb is None and demo and not o.get('real_catalog_preview'):thumb=DemoProduct(kind)
         details=('<b>'+esc(name)+'</b><br/>'+esc(i.get('category') or i.get('description') or '')+'<br/>Modelo: '+esc(i['model'])+' | Cód.: '+esc(i['code']))
         if thumb:
             prod=table([[thumb,p(details,9,markup=True)]],[52,prodw-64],[('LEFTPADDING',(0,0),(-1,-1),1),('RIGHTPADDING',(0,0),(-1,-1),1),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0)])
