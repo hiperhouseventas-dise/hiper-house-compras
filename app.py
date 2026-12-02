@@ -13,6 +13,50 @@ from integrations import photo_data,import_ficha,drive_backup,notify,whatsapp,li
 
 st.set_page_config(page_title='HIPER HOUSE | Compras',page_icon='🛒',layout='centered')
 st.markdown('''<style>@import url('https://fonts.googleapis.com/css2?family=Inter:wght@900&display=swap');.hh-title{background:#171717;color:#ff7900;padding:14px;text-align:center;border-radius:8px;font-weight:850;letter-spacing:1px;font-size:24px}.hh-title-purchase{font-family:Inter,"Arial Black",Arial,sans-serif;font-weight:900;font-size:clamp(1.65rem,5vw,2.15rem);line-height:1.15;letter-spacing:.5px}.hh-brand-info{color:#777;font-size:.875rem;line-height:1.25;margin:0}.hh-brand-info div{margin:0;padding:0}.hh-normal{color:#aaa;font-size:.85rem;position:relative;display:inline-block;margin-right:12px}.hh-normal:after{content:'';position:absolute;left:-2px;right:-2px;top:50%;height:1.4px;background:#aaa;transform:rotate(-13deg)}.hh-offer{color:#ed710c;font-size:1.05rem;font-weight:800}.hh-name{font-size:.93rem;font-weight:800}.hh-small{font-size:.82rem;line-height:1.35}.hh-sold{color:white;background:#c62828;padding:3px 8px;border-radius:4px;font-weight:bold;font-size:.78rem}input[placeholder="OBLIGATORIO"]::placeholder,input[placeholder="OPCIONAL"]::placeholder,textarea[placeholder="OBLIGATORIO"]::placeholder,textarea[placeholder="OPCIONAL"]::placeholder{color:#d0d0d0!important;opacity:1;font-size:.70rem;font-weight:400;letter-spacing:0}
+/* Only the product selection controls in the customer's purchase form. */
+[class*="st-key-hh_customer_product_actions_"] [data-testid="stNumberInput"] label,
+[class*="st-key-hh_customer_product_actions_"] [data-testid="stNumberInput"] label p{
+    color:#d00000!important;
+    font-weight:900!important;
+    font-size:.95rem!important;
+    text-transform:uppercase;
+}
+[class*="st-key-hh_customer_product_actions_"] [data-testid="stButton"]{padding-bottom:7px}
+[class*="st-key-hh_customer_product_actions_"] [data-testid="stButton"] button{
+    background:linear-gradient(180deg,rgba(255,255,255,.48) 0%,rgba(255,255,255,.10) 43%,transparent 44%),linear-gradient(180deg,#8bff36 0%,#42f600 44%,#22cf00 79%,#139b00 100%)!important;
+    border:2px solid #25a600!important;
+    border-radius:12px!important;
+    min-height:3rem;
+    padding:.45rem .65rem;
+    color:#fff!important;
+    font-family:Inter,"Arial Black",Arial,sans-serif!important;
+    font-size:clamp(1rem,3.1vw,1.25rem)!important;
+    font-weight:900!important;
+    box-shadow:inset 0 2px 2px rgba(255,255,255,.85),inset 0 -3px 4px rgba(0,70,0,.28),0 5px 0 #086500,0 8px 9px rgba(0,0,0,.22)!important;
+    transition:filter .15s,transform .15s,box-shadow .15s;
+}
+[class*="st-key-hh_customer_product_actions_"] [data-testid="stButton"] button p{
+    font-family:Inter,"Arial Black",Arial,sans-serif!important;
+    font-size:clamp(1rem,3.1vw,1.25rem)!important;
+    font-weight:900!important;
+    color:#fff!important;
+    line-height:1.2!important;
+    white-space:normal!important;
+    text-align:center;
+    margin:0!important;
+    -webkit-text-stroke:.7px #165000;
+    paint-order:stroke fill;
+    text-shadow:0 1px 0 #176200,0 2px 0 #176200,0 3px 3px rgba(0,0,0,.44);
+}
+[class*="st-key-hh_customer_product_actions_"] [data-testid="stButton"] button:not(:disabled):hover{filter:brightness(1.08)}
+[class*="st-key-hh_customer_product_actions_"] [data-testid="stButton"] button:not(:disabled):active{
+    transform:translateY(4px);
+    box-shadow:inset 0 2px 2px rgba(255,255,255,.8),0 1px 0 #086500,0 3px 4px rgba(0,0,0,.20)!important;
+}
+[class*="st-key-hh_customer_product_actions_"] [data-testid="stButton"] button:focus-visible{outline:3px solid #174d00;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){
+    [class*="st-key-hh_customer_product_actions_"] [data-testid="stButton"] button{transition:none!important}
+}
 .st-key-hh_generate_order{padding:5px 2px 16px}
 .st-key-hh_generate_order button{
     font-family:'Inter','Arial Black',Arial,sans-serif!important;
@@ -143,9 +187,12 @@ def cart_ui(prefix,initial=None,original=None):
                     st.markdown(f'<div class="hh-name">{html.escape(p["name"])}</div><div class="hh-small">{html.escape(p["description"])}<br><span style="color:#d00000">Modelo: #{html.escape(p["model"])}<br>Cod. Producto: {html.escape(p["code"])}</span></div><span class="hh-normal">{money(p["normal"])}</span><span class="hh-offer">{money(p["offer"])}</span>',unsafe_allow_html=True)
                     if not p['available']:st.markdown('<span class="hh-sold">AGOTADO</span>',unsafe_allow_html=True)
                     else:
-                        q=st.number_input('Cantidad',min_value=1,max_value=10000,value=1,step=1,key=prefix+'q'+p['code'])
-                        if st.button('AGREGAR AL CARRITO',key=prefix+'add'+p['code'],use_container_width=True):
-                            cart[p['code']]=min(10000,cart.get(p['code'],0)+q);st.session_state[prefix+'cartqty'+p['code']]=cart[p['code']];st.rerun()
+                        customer_form=prefix=='new' or prefix.startswith('cli')
+                        action_key='hh_customer_product_actions_'+hashlib.sha256((prefix+'|'+p['code']).encode()).hexdigest()[:24] if customer_form else None
+                        with st.container(key=action_key):
+                            q=st.number_input('CANTIDAD' if customer_form else 'Cantidad',min_value=1,max_value=10000,value=1,step=1,key=prefix+'q'+p['code'])
+                            if st.button('AGREGAR AL CARRITO',key=prefix+'add'+p['code'],use_container_width=True):
+                                cart[p['code']]=min(10000,cart.get(p['code'],0)+q);st.session_state[prefix+'cartqty'+p['code']]=cart[p['code']];st.rerun()
         def close():st.session_state[prefix+'cat']='— Seleccionar categoría —'
         st.button('FINALIZAR SELECCIÓN DE CATEGORÍA',key=prefix+'close',on_click=close,use_container_width=True)
     st.subheader('MI CARRITO DE COMPRAS')
