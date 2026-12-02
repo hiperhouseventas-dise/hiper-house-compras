@@ -266,7 +266,7 @@ def cart_ui(prefix,initial=None,original=None):
         added=st.session_state.pop(prefix+'added_product',None)
         if added:
             st.success('¡PRODUCTO AGREGADO CON ÉXITO! '+added+'. Puedes continuar comprando en esta u otras categorías.')
-        units=sum(int(qty) for qty in cart.values())
+        units=sum(int(st.session_state.get(prefix+'cartqty'+code,qty)) for code,qty in cart.items())
         if cart:
             st.markdown('**🛒 Ya tienes '+str(units)+(' producto' if units==1 else ' productos')+' en tu carrito.**')
         def continue_shopping():
