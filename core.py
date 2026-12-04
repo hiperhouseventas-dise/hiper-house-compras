@@ -2,7 +2,7 @@ import hashlib, secrets, json, re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
-from sqlalchemy import (create_engine, MetaData, Table, Column, String, Integer, Text, LargeBinary, select, insert, update, func)
+from sqlalchemy import (create_engine, MetaData, Table, Column, String, Integer, Text, LargeBinary, select, insert, update, delete, func)
 from sqlalchemy.exc import IntegrityError
 from product_images import order_photo
 
@@ -126,6 +126,17 @@ class Store:
             for r in c.execute(q).mappings():
                 d=dict(r);d['status']=effective(d);result.append(d)
             return result
+    def delete_test_order(self,number,confirmation,expected_updated,confirmed=False):
+        if not confirmed or confirmation.strip()!=number:
+            raise ValueError('Confirma que es una prueba y escribe el número exacto.')
+        with self.engine.begin() as c:
+            r=self._get(c,number,admin=True,lock=True)
+            if r['updated']!=expected_updated:
+                raise ValueError('La orden cambió. Recarga y verifica los datos antes de eliminarla.')
+            c.execute(delete(history).where(history.c.number==number))
+            result=c.execute(delete(orders).where(orders.c.number==number))
+            if result.rowcount!=1:raise ValueError('No se pudo eliminar la orden seleccionada.')
+        # The global sequence is deliberately untouched.
     def events(self,number):
         with self.engine.connect() as c: return [dict(r) for r in c.execute(select(history).where(history.c.number==number).order_by(history.c.id)).mappings()]
     def _write(self,c,raw,values,actor,event):
