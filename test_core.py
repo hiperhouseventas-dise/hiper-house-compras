@@ -177,3 +177,24 @@ def test_product_png_snapshot(db):
 def test_product_invalid_image():
     from product_images import photo_data
     with pytest.raises(ValueError):photo_data(b'not an image')
+
+
+def test_delete_test_order_preserves_other_orders_and_sequence(db):
+    n,t=db.create(C,{'018-LAV':1})
+    other,other_token=db.create(C,{'012-TV':1})
+    o=db.get(n,admin=True)
+    with pytest.raises(ValueError):
+        db.delete_test_order(n,n,o['updated'],confirmed=False)
+    with pytest.raises(ValueError):
+        db.delete_test_order(n,other,o['updated'],confirmed=True)
+    with pytest.raises(ValueError):
+        db.delete_test_order(n,n,'stale',confirmed=True)
+    db.transition(n,STATES[1],980000)
+    o=db.get(n,admin=True)
+    db.delete_test_order(n,n,o['updated'],confirmed=True)
+    with pytest.raises(PermissionError):db.get(n,t)
+    assert not db.events(n)
+    assert [x['number'] for x in db.list()]==[other]
+    assert db.get(other,other_token)['total']==420000
+    assert len(db.catalog(True))==2
+    assert db.create(C,{'018-LAV':1})[0].endswith('-1002')
