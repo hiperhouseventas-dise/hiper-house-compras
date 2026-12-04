@@ -551,7 +551,24 @@ def orders_admin():
                 st.error('Debes confirmar que es una prueba y escribir el número exacto.')
             else:
                 try:
-                    salt,expected_hash=str(config('admin_password_hash') or '').split('confirmation=False,tracking=False):
+                    salt,expected_hash=str(config('admin_password_hash') or '').split(chr(36))
+                    actual=hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),600000).hex()
+                    authorized=hmac.compare_digest(actual,expected_hash)
+                except Exception:authorized=False
+                if DEMO and password=='demo':authorized=True
+                if not st.session_state.get('admin') or not authorized:
+                    st.error('No se pudo verificar la autorización. No se eliminó ningún registro.')
+                else:
+                    try:
+                        store.delete_test_order(n,typed,o['updated'],confirmed=confirm)
+                        st.session_state['hh_order_deleted']=True
+                        st.session_state['notice']='Orden de prueba eliminada: '+n
+                        st.rerun()
+                    except (ValueError,PermissionError) as e:st.error(str(e))
+                    except Exception:st.error('No se pudo completar la eliminación. Revisa el registro antes de reintentar.')
+
+
+def order_preview_admin(confirmation=False,tracking=False):
     from datetime import timedelta
     from core import now, stamp
     st.subheader('VISTA DE PRUEBA — SEGUIMIENTO DE LA COMPRA' if tracking else 'VISTA DE PRUEBA — CONFIRMACIÓN DE COMPRA' if confirmation else 'VISTA DE PRUEBA — ORDEN DE COMPRA')
