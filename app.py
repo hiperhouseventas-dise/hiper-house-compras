@@ -495,6 +495,8 @@ def logistics_admin(o):
             except ValueError as e:st.error(str(e))
 
 def orders_admin():
+    if st.session_state.pop('hh_order_deleted',False):
+        st.session_state.pop('hh_orders_selection_real',None)
     n=orders_list(store)
     if not n:return
     o=store.get(n,admin=True);s=o['status']
@@ -535,6 +537,214 @@ def orders_admin():
         except Exception:st.error('No se pudo guardar en Drive.')
     with st.expander('HISTORIAL'):
         for e in store.events(n):st.write(local(e['time'])+' | '+e['actor']+' | '+e['event'])
+    with st.expander('ELIMINAR ORDEN DE PRUEBA'):
+        st.warning('Eliminación irreversible del registro y su historial. Solo para simulacros sin pagos reales ni obligaciones pendientes. No se devuelve dinero ni se eliminan copias externas.')
+        st.text('Orden seleccionada: '+n)
+        st.caption('Estado: '+s+' | Importe registrado como pagado: '+money(o['paid']))
+        with st.form(prefix+'delete_test_'+o['updated']):
+            confirm=st.checkbox('Confirmo que esta orden fue exclusivamente una prueba y que no hay pagos reales ni obligaciones pendientes.')
+            typed=st.text_input('Escribe el número exacto de la orden: '+n)
+            password=st.text_input('Confirma tu contraseña de administrador',type='password')
+            remove=st.form_submit_button('ELIMINAR DEFINITIVAMENTE ORDEN DE PRUEBA',use_container_width=True)
+        if remove:
+            if not confirm or typed.strip()!=n:
+                st.error('Debes confirmar que es una prueba y escribir el número exacto.')
+            else:
+                try:
+                    salt,expected_hash=str(config('admin_password_hash') or '').split('confirmation=False,tracking=False):
+    from datetime import timedelta
+    from core import now, stamp
+    st.subheader('VISTA DE PRUEBA — SEGUIMIENTO DE LA COMPRA' if tracking else 'VISTA DE PRUEBA — CONFIRMACIÓN DE COMPRA' if confirmation else 'VISTA DE PRUEBA — ORDEN DE COMPRA')
+    st.info('Solo para revisar el diseño. No crea órdenes, no modifica productos ni consume números correlativos. El QR real no se incluye.')
+    if tracking:
+        mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,index=1,key='preview_tracking_delivery_v2')
+    else:
+        mode=st.radio('Modalidad de entrega para la prueba',DELIVERY,key='preview_delivery')
+    if confirmation:
+        if st.button('REINICIAR CONTADOR DE PRUEBA',key='reset_confirmation_demo'):
+            st.session_state.pop('confirmation_demo_created',None)
+            st.session_state.pop('confirmation_demo_receipt',None)
+            st.session_state.pop('hh_open_receipt_OC-DEMO-0000',None)
+            st.session_state.pop('hh_receipt_wa_open_OC-DEMO-0000',None)
+        if 'confirmation_demo_created' not in st.session_state:
+            st.session_state['confirmation_demo_created']=now()
+        t=st.session_state['confirmation_demo_created']
+    else:
+        t=now()
+    items=[
+        dict(name='LAVASECADORA SAMSUNG 11 KG / 7 KG',category='Línea Blanca',model='MODELO-EJEMPLO-SAM',code='DEMO-LAV',description='Lavado y secado',qty=1,offer=689000,subtotal=689000),
+        dict(name='TELEVISOR LG 55” 4K UHD SMART TV',category='Televisores',model='MODELO-EJEMPLO-LG',code='DEMO-TV',description='Smart TV UHD 4K',qty=1,offer=425000,subtotal=425000),
+        dict(name='REFRIGERADOR MABE 300 L',category='Refrigeración',model='MODELO-EJEMPLO-MABE',code='DEMO-REF',description='No Frost',qty=1,offer=539000,subtotal=539000),
+    ]
+    real_catalog_preview=False
+    if not confirmation and not tracking:
+        from product_images import order_photo
+        source=st.radio('Productos de la orden de prueba',['PRODUCTOS REALES DEL CATÁLOGO','PRODUCTOS FICTICIOS'],key='preview_order_source_v2')
+        if source=='PRODUCTOS REALES DEL CATÁLOGO':
+            real_catalog_preview=True
+            ps=[p for p in store.catalog() if p['available']]
+            if not ps:
+                st.info('No hay productos visibles y disponibles. Selecciona productos ficticios para continuar.')
+                return
+            by={p['code']:p for p in ps}
+            selected=st.multiselect('Selecciona productos para la orden de prueba',list(by),default=list(by)[:3],format_func=lambda code:code+' · '+by[code]['name'],key='preview_real_products_v2')
+            if not selected:
+                st.info('Selecciona al menos un producto para visualizar la orden.')
+                return
+            items=[]
+            for code in selected:
+                p=by[code]
+                qty=st.number_input('Cantidad · '+p['name'],min_value=1,max_value=100,value=1,step=1,key='preview_real_qty_'+code)
+                items.append(dict(code=code,name=p['name'],model=p['model'],category=p['category'],description=p['description'],offer=p['offer'],photo=order_photo(p['photo']),qty=qty,subtotal=p['offer']*qty))
+            st.caption('Se usan las imágenes y precios de oferta actuales del catálogo. No se registra ninguna venta.')
+    customer=dict(nombre='CLIENTE DE PRUEBA',ci='0000000',celular='70000000',ciudad='Oruro',razon='CLIENTE DE PRUEBA',nit='0000000',modalidad=mode,destino='Cochabamba' if mode!=DELIVERY[0] else '',direccion='Av. Ejemplo #123' if mode==DELIVERY[2] else '')
+    o=dict(number='OC-DEMO-0000',status=STATES[0],created=stamp(t),expires=stamp(t+timedelta(hours=2)),revision=1,customer=customer,items=items,total=sum(i['subtotal'] for i in items),paid=0)
+    if real_catalog_preview:o['real_catalog_preview']=True
+    if confirmation:
+        if st.session_state.get('confirmation_demo_receipt',False):
+            o['receipt']=True
+            if st.button('VOLVER A PAGO PENDIENTE',key='preview_receipt_back'):
+                st.session_state.pop('confirmation_demo_receipt',None)
+                st.session_state.pop('hh_receipt_wa_open_OC-DEMO-0000',None)
+                st.rerun()
+        elif st.button('VER CONFIRMACIÓN DE COMPROBANTE DE PRUEBA',key='preview_receipt_direct'):
+            st.session_state['confirmation_demo_receipt']=True
+            st.rerun()
+    if tracking:
+        choices=STATES[1:4]
+        if mode==DELIVERY[0]:
+            labels=['PAGADO | EN PREPARACIÓN PARA RECOJO','PAGADO | LISTO PARA RECOGER','ENTREGADO AL CLIENTE']
+        else:
+            labels=choices
+        o['status']=st.radio('Estado de seguimiento de prueba',choices,index=1,format_func=lambda v:labels[choices.index(v)],key='preview_tracking_status_v2')
+        o['paid']=o['total']
+        o['receipt']=True
+        if mode==DELIVERY[0]:
+            o['logistics']=dict(pickup_date='02/12/2026',pickup_hours='09:00 a 18:00 (ejemplo)',customer_note='Presenta tu número de orden al recoger tus productos.')
+        else:
+            o['logistics']=dict(carrier='TRANSPORTADORA DE PRUEBA',tracking_number='00012345',dispatched_at='01/12/2026 15:30' if o['status']!=STATES[1] else '',estimated_date='02/12/2026',customer_note='Datos ficticios para la vista de prueba.')
+        if o['status']==STATES[3]:o['logistics']['delivered_at']='02/12/2026 12:00'
+        purchase_screen(o,None,None,demo=True,shipping_banner=get_asset(store,'shipping_banner'))
+        return
+    pdf=pdf_order(o,logo=logo,qr=None,demo=True)
+    png=png_order(pdf)
+    if confirmation:
+        purchase_screen(o,pdf,png,header_image=get_asset(store,'confirmation_banner'),demo=True)
+        return
+    st.download_button('1. DESCARGAR ORDEN DE PRUEBA PDF',pdf,'orden_de_prueba.pdf','application/pdf',key='preview_pdf',use_container_width=True)
+    st.download_button('2. DESCARGAR ORDEN DE PRUEBA PNG',png,'orden_de_prueba.png','image/png',key='preview_png',use_container_width=True)
+    st.image(png,caption='Vista previa de la orden de compra de prueba',use_container_width=True)
+
+def settings_admin():
+    st.subheader('CONFIGURACIÓN CORPORATIVA')
+    for k,l in [('logo','LOGO ORIGINAL'),('qr','QR BANCARIO DE MONTO ABIERTO'),('confirmation_banner','ENCABEZADO DE CONFIRMACIÓN DE COMPRA'),('shipping_banner','ENCABEZADO DE INFORMACIÓN DEL ENVÍO Y TRANSPORTADORA')]:
+        cur=get_asset(store,k)
+        if cur:
+            if k in ('confirmation_banner','shipping_banner'):
+                with Image.open(io.BytesIO(cur)) as im:st.image(im.copy(),use_container_width=True)
+            else:st.image(cur,width=160)
+        up=st.file_uploader(l,type=['png','jpg','jpeg','webp'] if k in ('confirmation_banner','shipping_banner') else ['png','jpg','jpeg'],key=k)
+        if st.button('GUARDAR '+l,disabled=up is None):
+            try:
+                with Image.open(io.BytesIO(up.getvalue())) as im:im.verify()
+                put_asset(store,k,up.getvalue());st.rerun()
+            except Exception:st.error('Archivo inválido.')
+    for k in ['drive','smtp','whatsapp','public_url']:st.write(k+': '+('Configurado' if config(k) else 'Pendiente de configurar'))
+
+def login():
+    if st.session_state.get('admin') and time.time()-st.session_state.get('admin_last',0)<1800:
+        st.session_state['admin_last']=time.time();return True
+    st.session_state.pop('admin',None)
+    if time.time()<st.session_state.get('login_lock',0):st.warning('Demasiados intentos. Intenta más tarde.');return False
+    expected=config('admin_password_hash') or ''
+    with st.form('login'):
+        u=st.text_input('Usuario');pw=st.text_input('Contraseña',type='password');go=st.form_submit_button('INGRESAR')
+    if go:
+        try:
+            salt,digest=expected.split('$');actual=hashlib.pbkdf2_hmac('sha256',pw.encode(),bytes.fromhex(salt),600000).hex();ok=hmac.compare_digest(actual,digest) and hmac.compare_digest(u,str(config('admin_user','admin')))
+        except Exception:ok=False
+        if DEMO and u=='demo' and pw=='demo':ok=True
+        if ok:st.session_state['admin']=True;st.session_state['admin_last']=time.time();st.session_state['login_fail']=0;st.rerun()
+        else:
+            st.session_state['login_fail']=st.session_state.get('login_fail',0)+1
+            if st.session_state['login_fail']>=5:st.session_state['login_lock']=time.time()+300;st.session_state['login_fail']=0
+            st.error('Acceso denegado.')
+    return False
+
+def go_orders(filter_value='TODOS'):
+    if filter_value=='PAGO EN VERIFICACIÓN':
+        st.session_state['hh_admin_section']='Verificación de pagos'
+        st.session_state['hh_pay_demo']=False
+        st.session_state['hh_pay_search']=''
+        st.session_state['hh_pay_select']=''
+        return
+    if filter_value==STATES[1]:
+        st.session_state['hh_admin_section']='Gestión de envíos'
+        st.session_state['hh_shipping_demo']=False
+        st.session_state['hh_shipping_group']=PREP
+        st.session_state['hh_shipping_mode']='TODAS'
+        st.session_state['hh_shipping_search']=''
+        st.session_state['hh_shipping_select']=''
+        return
+    st.session_state['hh_admin_section']='Órdenes'
+    st.session_state['hh_orders_filter']=filter_value
+    st.session_state['hh_orders_search']=''
+    st.session_state['hh_orders_period']='TODAS LAS FECHAS'
+    st.session_state['hh_orders_demo']=False
+    st.session_state['hh_orders_selection_real']=''
+
+notice=st.session_state.pop('notice',None)
+if notice:st.warning(notice)
+n=st.query_params.get('orden');token=st.query_params.get('acceso')
+if n and token:
+    try:show_order(store.get(n,token),token)
+    except PermissionError:st.error('Enlace inválido o no autorizado.')
+    if st.button('NUEVA SOLICITUD'):
+        for k in list(st.session_state):
+            if k.startswith('new'):del st.session_state[k]
+        st.query_params.clear();st.rerun()
+else:
+    mode=st.sidebar.radio('HIPER HOUSE',['SOLICITUD DE COMPRA','PANEL ADMINISTRATIVO'])
+    if mode=='SOLICITUD DE COMPRA':
+        title(mode);d=user_fields('new');cart=cart_ui('new')
+        ready=(config('accept_orders',False) is True and bool(logo and qr and config('public_url'))) or DEMO
+        if not ready:st.info('La tienda todavía está en configuración. No se reciben pedidos.')
+        with st.container(key='hh_generate_order'):
+            generate_order=st.button('**PRESIONA AQUI** PARA GENERAR TU ORDEN DE COMPRA',type='primary',disabled=not cart or not ready,use_container_width=True)
+        if generate_order:
+            try:
+                n,token=store.create(d,cart);st.query_params.update(orden=n,acceso=token);side_effect('Nueva solicitud',store.get(n,token));st.session_state.pop('newcart',None);st.rerun()
+            except ValueError as e:st.error(str(e))
+    else:
+        title(mode)
+        if login():
+            if st.sidebar.button('CERRAR SESIÓN'):st.session_state.pop('admin',None);st.rerun()
+            section=st.sidebar.radio('Administración',['Resumen general','Órdenes','Verificación de pagos','Gestión de envíos','Productos','Configuración','Orden de prueba','Confirmación de prueba','Seguimiento de prueba'],key='hh_admin_section')
+            if section=='Resumen general':dashboard(store,go_orders)
+            elif section=='Órdenes':orders_admin()
+            elif section=='Verificación de pagos':payments_admin(store,side_effect)
+            elif section=='Gestión de envíos':shipping_admin(store,side_effect,logistics_admin)
+            elif section=='Productos':products_admin()
+            elif section=='Orden de prueba':order_preview_admin()
+            elif section=='Confirmación de prueba':order_preview_admin(confirmation=True)
+            elif section=='Seguimiento de prueba':order_preview_admin(tracking=True)
+            else:settings_admin()
+)
+                    actual=hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),600000).hex()
+                    authorized=hmac.compare_digest(actual,expected_hash)
+                except Exception:authorized=False
+                if DEMO and password=='demo':authorized=True
+                if not st.session_state.get('admin') or not authorized:
+                    st.error('No se pudo verificar la autorización. No se eliminó ningún registro.')
+                else:
+                    try:
+                        store.delete_test_order(n,typed,o['updated'],confirmed=confirm)
+                        st.session_state['hh_order_deleted']=True
+                        st.session_state['notice']='Orden de prueba eliminada: '+n
+                        st.rerun()
+                    except (ValueError,PermissionError) as e:st.error(str(e))
+                    except Exception:st.error('No se pudo completar la eliminación. Revisa el registro antes de reintentar.')
+
 
 def order_preview_admin(confirmation=False,tracking=False):
     from datetime import timedelta
