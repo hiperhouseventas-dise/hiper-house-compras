@@ -54,9 +54,13 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     def esc(v):return html.escape(str(v if v is not None and v!='' else '—')).replace('\n','<br/>')
     def p(v,size=10,bold=False,color=BLACK,align=0,markup=False):
         return Paragraph(str(v) if markup else esc(v),ParagraphStyle('hh',fontName='Helvetica-Bold' if bold else 'Helvetica',fontSize=size,leading=size*1.16,textColor=color,alignment=align,spaceAfter=0,splitLongWords=True))
-    def image(data,maxw,maxh):
-        im=PILImage.open(io.BytesIO(data));im.thumbnail((1600,1600))
-        b=io.BytesIO();im.save(b,'PNG');b.seek(0)
+    def image(data,maxw,maxh,preserve=False):
+        im=PILImage.open(io.BytesIO(data))
+        if preserve:
+            b=io.BytesIO(data)
+        else:
+            im.thumbnail((1600,1600))
+            b=io.BytesIO();im.save(b,'PNG');b.seek(0)
         iw,ih=im.size;scale=min(maxw/iw,maxh/ih)
         obj=Image(b,width=iw*scale,height=ih*scale);obj.hAlign='LEFT';return obj
     def table(rows,cols,extra=(),**kwargs):
@@ -112,23 +116,27 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     tw=width*.46
     totals=table([[p('Subtotal',11,True),p(money(o['total']),11,True,align=2)],[p('Envío',11,True),p('GRATIS (Bs. 0,00)',10,True,ORANGE,2)],[p('TOTAL',16,True,colors.white),p(money(o['total']),16,True,colors.white,2)]],[tw*.36,tw*.64],[('BACKGROUND',(0,0),(-1,1),LIGHT),('BACKGROUND',(0,0),(0,1),GRAY),('LINEBELOW',(0,0),(-1,1),1,colors.white),('BACKGROUND',(0,2),(-1,2),ORANGE)])
     totals.hAlign='RIGHT'
-    story.extend([Spacer(1,3),totals,Spacer(1,9)])
-    if o.get('paid'):story.extend([p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid']),9,True),Spacer(1,5)])
     if status==STATES[0] and not o.get('receipt') and (qr or demo):
-        payw=width*.59;qrw=width-payw-12
-        instructions=[SectionBar('INSTRUCCIONES DE PAGO',payw,220),Spacer(1,6)]
+        payw=tw;qrw=width-payw-12
+        qr_side=min(215 if demo else 230,qrw-16)
+        instructions=[totals,Spacer(1,9)]
+        if o.get('paid'):instructions.extend([p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid']),9,True),Spacer(1,5)])
+        instructions.extend([SectionBar('INSTRUCCIONES DE PAGO',payw,220),Spacer(1,6)])
         steps=['Escanea el QR de pago con tu aplicación bancaria.','Realiza el pago por el monto total de <font color="#f26308"><b>'+esc(money(o['total']))+'</b></font>.','Carga la imagen de tu comprobante de pago, en el enlace privado de tu N° DE ORDEN : <font color="#f26308"><b>'+esc(o['number'])+'</b></font>, y <b>avisanos por Whatsapp</b> para agilizar tu envio.']
         if demo:instructions.extend([p('DOCUMENTO DE PRUEBA — NO REALIZAR PAGOS',8,True,ORANGE),Spacer(1,3)])
         for idx,step in enumerate(steps,1):
             instructions.append(table([[p(str(idx),10,True,colors.white,1),p(step,9.5,markup=True)]],[20,payw-20],[('BACKGROUND',(0,0),(0,0),ORANGE),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),2),('BOTTOMPADDING',(0,0),(-1,-1),2)]));instructions.append(Spacer(1,3))
         if demo:
-            code=table([[p('ESPACIO PARA QR BANCARIO<br/><b>NO VÁLIDO PARA PAGOS</b>',9,False,BLACK,1,True)]],[90],[('BOX',(0,0),(-1,-1),.8,LINE),('BACKGROUND',(0,0),(-1,-1),LIGHT)],rowHeights=[90]);code.hAlign='CENTER'
+            code=table([[p('ESPACIO PARA QR BANCARIO<br/><b>NO VÁLIDO PARA PAGOS</b>',9,False,BLACK,1,True)]],[qr_side],[('BOX',(0,0),(-1,-1),.8,LINE),('BACKGROUND',(0,0),(-1,-1),LIGHT)],rowHeights=[qr_side]);code.hAlign='CENTER'
         else:
-            code=image(qr,100,100);code.hAlign='CENTER'
+            code=image(qr,qr_side,qr_side,preserve=True);code.hAlign='CENTER'
         qrbox=[SectionBar('QR DE PAGO',qrw,qrw-12,True),Spacer(1,4),code,Spacer(1,2),p('QR de demostración' if demo else 'Escanea para realizar tu pago',8,False,BLACK,1)]
-        block=table([[instructions,'',qrbox]],[payw,12,qrw],[('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0),('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBEFORE',(1,0),(1,0),.6,LINE)])
-        story.append(KeepTogether([block]))
-    elif status==STATES[0]:story.append(p('Comprobante en revisión.' if o.get('receipt') else 'QR bancario pendiente de configuración. No realizar pagos.',9,True))
+        block=table([[qrbox,'',instructions]],[qrw,12,payw],[('LEFTPADDING',(0,0),(-1,-1),0),('RIGHTPADDING',(0,0),(-1,-1),0),('TOPPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),0),('VALIGN',(0,0),(-1,-1),'TOP'),('ALIGN',(0,0),(0,0),'CENTER'),('LINEBEFORE',(1,0),(1,0),.6,LINE)])
+        story.extend([Spacer(1,3),KeepTogether([block])])
+    else:
+        story.extend([Spacer(1,3),totals,Spacer(1,9)])
+        if o.get('paid'):story.extend([p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid']),9,True),Spacer(1,5)])
+        if status==STATES[0]:story.append(p('Comprobante en revisión.' if o.get('receipt') else 'QR bancario pendiente de configuración. No realizar pagos.',9,True))
     def frame(cv,d):
         cv.setFillColor(colors.black);cv.rect(0,h-40,w,40,fill=1,stroke=0)
         cv.setFillColor(ORANGE);cv.setFont('Helvetica-Bold',30);cv.drawCentredString(w/2,h-30,'ORDEN DE COMPRA')
@@ -143,7 +151,7 @@ def png_order(pdf):
     with fitz.open(stream=pdf,filetype='pdf') as d:
         ims=[]
         for page in d:
-            pix=page.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False);ims.append(PILImage.frombytes('RGB',(pix.width,pix.height),pix.samples))
+            pix=page.get_pixmap(matrix=fitz.Matrix(4,4),alpha=False);ims.append(PILImage.frombytes('RGB',(pix.width,pix.height),pix.samples))
         image=PILImage.new('RGB',(max(i.width for i in ims),sum(i.height for i in ims)), 'white');y=0
         for i in ims:image.paste(i,(0,y));y+=i.height
         b=io.BytesIO();image.save(b,'PNG');return b.getvalue()
