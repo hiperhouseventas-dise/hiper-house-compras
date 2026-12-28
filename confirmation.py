@@ -3,7 +3,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 from PIL import Image
 import streamlit as st
-from core import STATES, DELIVERY, money
+from core import STATES, RESERVED, RESERVATION_EXPIRED, RESERVATIONS, DELIVERY, money, local
 
 STYLE = """
 <style>
@@ -290,6 +290,15 @@ def tracking_whatsapp(o,demo=False):
         whatsapp_contacts(o,demo,review=True)
 
 def order_card(o,remaining=None):
+    if o['status'] in RESERVATIONS:
+        remaining=seconds_remaining(o['expires']) if remaining is None else remaining
+        active=o['status']==RESERVED and remaining>0
+        label=RESERVED if active else RESERVATION_EXPIRED
+        detail=('¡TU PRODUCTO HA SIDO RESERVADO CON ÉXITO!' if active else 'Tu reserva ha vencido. Contacta con HIPER HOUSE para coordinar el saldo o la reactivación.')
+        clock=f'{remaining//86400:02d} DÍAS · {remaining//3600%24:02d}:{remaining//60%60:02d}:{remaining%60:02d}'
+        pending='<div class="hh-confirm-note">Nuevo comprobante recibido — PAGO EN VERIFICACIÓN. El saldo se actualiza tras la confirmación bancaria.</div>' if o.get('receipt') else ''
+        st.markdown('<div class="hh-confirmation"><div class="hh-confirm-number"><span>N° DE ORDEN</span><b>'+html.escape(o['number'])+'</b></div><div class="hh-state '+('' if active else 'hh-red')+'">'+label+'</div><div class="hh-confirm-note">'+detail+'</div><div class="hh-confirm-label">Reserva hasta '+html.escape(local(o['expires']))+'</div>'+('<div class="hh-clock" role="timer">'+clock+'</div>' if active else '')+pending+'</div>',unsafe_allow_html=True)
+        return
     if o['status'] in STATES[1:4]:
         tracking_card(o)
         return
@@ -313,7 +322,7 @@ def live_card(o,fetch=None):
     if fetch is not None:
         key='hh_status_check_'+o['number']
         last=st.session_state.get(key,0)
-        if (o['status']==STATES[0] and not o.get('receipt') and remaining==0) or time.monotonic()-last>=10:
+        if ((o['status']==STATES[0] and not o.get('receipt') or o['status']==RESERVED) and remaining==0) or time.monotonic()-last>=10:
             st.session_state[key]=time.monotonic()
             try:
                 updated=fetch()
@@ -347,12 +356,15 @@ def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=
         return
     if o['status']==STATES[0]:banner(header_image)
     live_card(o,fetch)
-    st.markdown('<div class="hh-pay-title">TOTAL A PAGAR</div><div class="hh-pay-total">'+html.escape(money(o['total']))+'</div>',unsafe_allow_html=True)
+    if o['status'] in RESERVATIONS:
+        st.markdown('<div class="hh-pay-title">TOTAL DE TU COMPRA</div><div class="hh-pay-total">'+html.escape(money(o['total']))+'</div><div class="hh-pay-title" style="color:#168d38">PAGO RECIBIDO Y CONFIRMADO</div><div class="hh-pay-total" style="color:#168d38">'+html.escape(money(o['paid']))+'</div><div class="hh-pay-title" style="color:#d00000">SALDO PENDIENTE DE PAGO</div><div class="hh-pay-total" style="color:#d00000">'+html.escape(money(o['total']-o['paid']))+'</div>',unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="hh-pay-title">TOTAL A PAGAR</div><div class="hh-pay-total">'+html.escape(money(o['total']))+'</div>',unsafe_allow_html=True)
     with st.container(key='hh_confirm_pdf'):
         st.download_button('**PRESIONA AQUI PARA DESCARGAR TU** ORDEN DE COMPRA EN PDF',pdf,o['number']+'.pdf','application/pdf',key='hh_pdf_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
     with st.container(key='hh_confirm_png'):
         st.download_button('**PRESIONA AQUI PARA DESCARGAR TU** ORDEN DE COMPRA EN IMAGEN PNG',png,o['number']+'.png','image/png',key='hh_png_'+o['number'],icon=':material/download:',use_container_width=True,on_click='ignore')
-    if o['status']==STATES[0] and not o.get('receipt') and seconds_remaining(o['expires'])>0:
+    if o['status'] in (STATES[0],RESERVED) and not o.get('receipt') and seconds_remaining(o['expires'])>0:
         st.divider()
         st.markdown('<div class="hh-pay-title">REALIZA TU PAGO</div>',unsafe_allow_html=True)
         if demo:
@@ -362,18 +374,19 @@ def _purchase_screen(o,pdf,png,header_image=None,bank_qr=None,fetch=None,submit=
             with mid:st.image(bank_qr,use_container_width=True)
         else:st.warning('QR bancario pendiente de configuración. No realices pagos.')
         st.markdown('<div class="hh-pay-help">Escanea el QR desde tu aplicación bancaria.</div>' if not demo else '<div class="hh-pay-help">Espacio reservado para el QR bancario real.</div>',unsafe_allow_html=True)
-        openkey='hh_open_receipt_'+o['number']
+        upload_suffix=o['number']+('_'+str(o['revision']) if o['status']==RESERVED else '')
+        openkey='hh_open_receipt_'+upload_suffix
         with st.container(key='hh_confirm_upload'):
-            if st.button('CARGA AQUI TU COMPROBANTE DE PAGO',key='hh_upload_'+o['number'],icon=':material/cloud_upload:',use_container_width=True,disabled=not demo and (not bank_qr or submit is None)):
+            if st.button('CARGA AQUI TU NUEVO COMPROBANTE DE PAGO' if o['status']==RESERVED else 'CARGA AQUI TU COMPROBANTE DE PAGO',key='hh_upload_'+upload_suffix,icon=':material/cloud_upload:',use_container_width=True,disabled=not demo and (not bank_qr or submit is None)):
                 st.session_state[openkey]=True
         if st.session_state.get(openkey):
-            up=st.file_uploader('Selecciona la imagen o el PDF de tu comprobante',type=['pdf','png','jpg','jpeg'],key='hh_receipt_'+o['number'])
+            up=st.file_uploader('Selecciona la imagen o el PDF de tu comprobante',type=['pdf','png','jpg','jpeg'],key='hh_receipt_'+upload_suffix)
             if demo:
                 if up:st.success('Archivo seleccionado para la prueba. No se enviará ni guardará.')
                 if st.button('SIMULAR ENVÍO DEL COMPROBANTE',key='hh_demo_submit_receipt',disabled=up is None,use_container_width=True):
                     st.session_state['confirmation_demo_receipt']=True
                     st.rerun()
-            elif st.button('ENVIAR COMPROBANTE',key='hh_send_'+o['number'],disabled=up is None or submit is None or not bank_qr,use_container_width=True):
+            elif st.button('ENVIAR COMPROBANTE',key='hh_send_'+upload_suffix,disabled=up is None or submit is None or not bank_qr,use_container_width=True):
                 try:
                     submit(up)
                     st.rerun()
