@@ -165,6 +165,40 @@ class Store:
             if effective(r) not in [STATES[0],STATES[4],*RESERVATIONS]: raise ValueError('Solo se amplían órdenes pendientes, vencidas o reservadas.')
             expiry=max(now(),datetime.fromisoformat(r['expires']))+timedelta(hours=hours)
             self._write(c,r,dict(expires=stamp(expiry),status=STATES[0],revision=r['revision']+1),'Administrador','Ampliación de reserva' if r['paid'] else 'Ampliación de validez')
+    def set_reservation_deadline(self,number,expected_updated,*,days=None,deadline=None,availability_confirmed=False):
+        """Change only the reservation deadline; keep verified payments and order identity."""
+        if (days is None)==(deadline is None):
+            raise ValueError('Selecciona una sola modalidad de plazo.')
+        with self.engine.begin() as c:
+            r=self._get(c,number,admin=True,lock=True)
+            if r['updated']!=expected_updated:
+                raise ValueError('La orden cambió. Recarga antes de modificar el plazo.')
+            t=now()
+            previous=datetime.fromisoformat(r['expires'])
+            if effective(r) not in RESERVATIONS:
+                raise ValueError('Solo se puede modificar el plazo de una reserva.')
+            if previous<=t and not availability_confirmed:
+                raise ValueError('Confirma la disponibilidad de los productos antes de reactivar.')
+            base=max(t,previous)
+            if days is not None:
+                if type(days) is not int or not 1<=days<=365:
+                    raise ValueError('Introduce entre 1 y 365 días adicionales.')
+                expiry=base+timedelta(days=days)
+            else:
+                if not isinstance(deadline,datetime) or deadline.utcoffset() is None:
+                    raise ValueError('Selecciona una fecha y hora válidas.')
+                expiry=deadline.astimezone(timezone.utc)
+            if not t<expiry<=base+timedelta(days=365):
+                raise ValueError('La fecha debe ser futura y no superar el plazo máximo permitido.')
+            if expiry==previous:
+                return
+            revision=r['revision']+1
+            values=dict(expires=stamp(expiry),revision=revision)
+            # A deadline-only change does not invalidate an otherwise current receipt.
+            if r['receipt'] and r['receipt_revision']==r['revision']:
+                values['receipt_revision']=revision
+            self._write(c,r,values,'Administrador',
+                'Plazo de reserva: '+local(r['expires'])+' → '+local(stamp(expiry)))
     def reservation_payment(self,number,amount,days,expected_updated,availability_confirmed=False):
         """Register a NEW verified bank payment, not the cumulative amount."""
         if type(amount) is not int or amount<=0:
