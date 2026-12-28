@@ -3,11 +3,11 @@ import io
 import streamlit as st
 from PIL import Image
 from sqlalchemy.exc import SQLAlchemyError
-from core import STATES, cents, money, local
+from core import STATES, RESERVED, RESERVATION_EXPIRED, RESERVATIONS, cents, money, local
 from order_management import read_rows, preview_rows, table_html, filter_rows, REVIEW
 
 def payment_controls(o,store,side_effect,prefix,allow_without_receipt=False):
-    if o['status']!=STATES[0]:return
+    if o['status'] not in (STATES[0],STATES[4],*RESERVATIONS):return
     n=o['number']
     with st.container():
         st.subheader('VERIFICAR PAGO')
@@ -20,11 +20,36 @@ def payment_controls(o,store,side_effect,prefix,allow_without_receipt=False):
             st.warning('Esta orden no tiene comprobante adjunto. Solo confirma si verificaste el ingreso en tu cuenta.')
         paid=st.number_input('Importe efectivamente recibido (Bs)',min_value=0.0,value=0.0,step=0.01,format='%.2f',key=prefix+'amount')
         verified=st.checkbox('He verificado el ingreso efectivo del dinero y su correspondencia con esta orden.',key=prefix+'verified')
-        matches=cents(paid)==o['total']
-        if paid>0 and not matches:st.warning('El importe no coincide con el total. No se confirmará el pago hasta conciliar la diferencia.')
-        if st.button('CONFIRMAR PAGO',type='primary',disabled=not verified or not matches,key=prefix+'confirm',use_container_width=True):
+        amount=cents(paid)
+        balance=o['total']-o['paid']
+        reserved=o['status'] in RESERVATIONS
+        if reserved:
+            st.metric('Pagos confirmados acumulados',money(o['paid']))
+            st.metric('Saldo pendiente de pago',money(balance))
+            st.caption('Introduce únicamente el nuevo importe recibido, no el acumulado.')
+        matches=amount==balance
+        partial=0<amount<balance
+        needs_term=o['status']!=RESERVED
+        days=7
+        availability=True
+        if (partial and needs_term) or (matches and o['status']==RESERVATION_EXPIRED):
+            availability=st.checkbox('Confirmo que los productos están disponibles para la reserva o su reactivación.',key=prefix+'available')
+            if partial:days=st.number_input('Duración de la reserva (días)',min_value=1,max_value=365,value=7,step=1,key=prefix+'days')
+        if amount>balance:st.warning('El importe supera el saldo pendiente. Verifica antes de registrar.')
+        if partial:
+            st.write('Nuevo saldo pendiente: '+money(balance-amount)+' | Acumulado: '+money(o['paid']+amount))
+        label='REGISTRAR NUEVO PAGO PARCIAL' if reserved else 'CONFIRMAR PAGO PARCIAL Y ACTIVAR RESERVA'
+        if st.button(label,disabled=not (verified and partial and availability),key=prefix+'partial',use_container_width=True):
             try:
-                store.transition(n,STATES[1],cents(paid),note='Ingreso bancario verificado',expected_updated=o['updated'])
+                store.reservation_payment(n,amount,int(days),o['updated'],availability)
+                side_effect('Pago parcial confirmado',store.get(n,admin=True))
+                st.session_state['notice']='Pago parcial registrado: '+n
+                st.rerun()
+            except ValueError as e:st.error(str(e))
+        if st.button('CONFIRMAR PAGO TOTAL' if not reserved else 'CONFIRMAR PAGO DEL SALDO TOTAL',type='primary',disabled=not verified or not matches or amount<=0 or not availability or o['status']==STATES[4],key=prefix+'confirm',use_container_width=True):
+            try:
+                if reserved:store.reservation_payment(n,amount,int(days),o['updated'],availability)
+                else:store.transition(n,STATES[1],amount,note='Ingreso bancario verificado',expected_updated=o['updated'])
                 side_effect('Pago confirmado',store.get(n,admin=True))
                 st.session_state['notice']='Pago confirmado: '+n
                 st.rerun()
@@ -49,10 +74,10 @@ def payments_admin(store,side_effect):
     except SQLAlchemyError:
         st.error('No se pudo consultar los pagos. Actualiza la página e intenta nuevamente.')
         return
-    pending=[o for o in rows if o['status']==STATES[0] and o.get('receipt')]
+    pending=[o for o in rows if o['status'] in (STATES[0],*RESERVATIONS) and o.get('receipt')]
     c1,c2=st.columns(2)
     c1.metric('Comprobantes pendientes',len(pending))
-    c2.metric('Importe por verificar',money(sum(o['total'] for o in pending)))
+    c2.metric('Importe por verificar',money(sum(o['total']-o['paid'] for o in pending)))
     query=st.text_input('Buscar por orden, cliente, carnet o celular',key='hh_pay_search')
     matched=filter_rows(pending,REVIEW,query)
     if not matched:st.info('No hay comprobantes pendientes que coincidan con la búsqueda.');return
@@ -73,7 +98,7 @@ def payments_admin(store,side_effect):
         st.checkbox('He verificado el ingreso efectivo del dinero.',disabled=True,key='hh_pay_demo_verified')
         st.button('CONFIRMAR PAGO (PRUEBA)',disabled=True)
         return
-    if o['status']!=STATES[0] or not o.get('receipt'):
+    if o['status'] not in (STATES[0],*RESERVATIONS) or not o.get('receipt'):
         st.info('Esta orden ya no está pendiente de revisión. Actualiza la página.');return
     mime=o.get('receipt_mime');ext={'image/png':'png','image/jpeg':'jpg','application/pdf':'pdf'}.get(mime)
     if ext:
