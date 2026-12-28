@@ -2,17 +2,22 @@
 import html
 from datetime import datetime, timedelta
 import streamlit as st
-from core import STATES, TZ, money, now, local, orders, effective
+from core import STATES, RESERVED, RESERVATION_EXPIRED, RESERVATIONS, TZ, money, now, local, orders, effective
 from sqlalchemy import select
 
 def summarize(rows):
     waiting=[o for o in rows if o['status']==STATES[0]]
     paid=[o for o in rows if o['status'] in STATES[1:4]]
+    reserves=[o for o in rows if o['status'] in RESERVATIONS]
+    reserve_review=[o for o in reserves if o.get('receipt')]
     return dict(
-        total=len(rows),confirmed=sum(o['paid'] for o in paid),
+        reserved=sum(o['status']==RESERVED for o in reserves),reservation_expired=sum(o['status']==RESERVATION_EXPIRED for o in reserves),
+        deposits=sum(o['paid'] for o in reserves),balance=sum(o['total']-o['paid'] for o in reserves),
+        total=len(rows),confirmed=sum(o['paid'] for o in paid)+sum(o['paid'] for o in reserves),
         paid=len(paid),waiting=sum(not o['receipt'] for o in waiting),
-        review=sum(bool(o['receipt']) for o in waiting),
-        review_amount=sum(o['total'] for o in waiting if o['receipt']),
+        review=sum(bool(o['receipt']) for o in waiting)+len(reserve_review),
+        ordinary_review=sum(bool(o['receipt']) for o in waiting),
+        review_amount=sum(o['total'] for o in waiting if o['receipt'])+sum(o['total']-o['paid'] for o in reserve_review),
         preparing=sum(o['status']==STATES[1] for o in rows),
         shipped=sum(o['status']==STATES[2] for o in rows),
         delivered=sum(o['status']==STATES[3] for o in rows),
@@ -67,11 +72,15 @@ def dashboard(store,go_orders):
     subset=period_rows(rows,period)
     m=summarize(subset)
     tiles=[('ÓRDENES REGISTRADAS',m['total'],'#ed710c','Incluye todos los estados'),
-           ('IMPORTE CONFIRMADO',money(m['confirmed']),'#178338','Órdenes pagadas no anuladas'),
+           ('IMPORTE CONFIRMADO',money(m['confirmed']),'#178338','Pagos totales y anticipos no anulados'),
            ('ÓRDENES PAGADAS',m['paid'],'#178338','Incluye enviadas y entregadas'),
            ('ÓRDENES ENTREGADAS',m['delivered'],'#178338','Entrega confirmada'),
            ('ÓRDENES VENCIDAS',m['expired'],'#bf2525','Sin comprobante vigente'),
-           ('ÓRDENES ANULADAS',m['cancelled'],'#bf2525','Fuera del importe confirmado')]
+           ('ÓRDENES ANULADAS',m['cancelled'],'#bf2525','Fuera del importe confirmado'),
+           ('ÓRDENES EN RESERVA',m['reserved'],'#ed710c','Reservas vigentes'),
+           ('ANTICIPOS RECIBIDOS',money(m['deposits']),'#178338','Reservas vigentes y vencidas'),
+           ('SALDOS POR COBRAR',money(m['balance']),'#bf2525','Reservas vigentes y vencidas'),
+           ('RESERVAS VENCIDAS',m['reservation_expired'],'#bf2525','Revisar anticipo y plazo')]
     st.markdown('<div class="hh-dash-grid">'+''.join(card(*x) for x in tiles)+'</div>',unsafe_allow_html=True)
     st.caption('El periodo corresponde a la fecha de creación de cada orden. El importe confirmado es el saldo registrado como pagado, no un extracto bancario ni ingresos por fecha de cobro.')
     st.subheader('ATENCIÓN PENDIENTE')
@@ -80,14 +89,15 @@ def dashboard(store,go_orders):
            ('PENDIENTES DE PAGO',all_stats['waiting'],'#a87900','Sin comprobante recibido'),
            ('POR PREPARAR / DESPACHAR',all_stats['preparing'],'#ed710c','Incluye recojo en tienda'),
            ('ENVIADOS / LISTOS PARA RECOGER',all_stats['shipped'],'#178338','Pendientes de entrega'),
-           ('DIFERENCIAS POR CONCILIAR',all_stats['reconciliation'],'#bf2525','Revisar importe pagado')]
+           ('DIFERENCIAS POR CONCILIAR',all_stats['reconciliation'],'#bf2525','Revisar importe pagado'),
+           ('RESERVAS VENCIDAS',all_stats['reservation_expired'],'#bf2525','Coordinar reactivación o tratamiento del anticipo')]
     st.markdown('<div class="hh-dash-grid">'+''.join(card(*x) for x in tasks)+'</div>',unsafe_allow_html=True)
     if all_stats['review']:st.warning('Hay comprobantes que requieren tu verificación.')
     col1,col2=st.columns(2)
     with col1:st.button('VER PAGOS POR REVISAR',use_container_width=True,on_click=go_orders,args=('PAGO EN VERIFICACIÓN',))
     with col2:st.button('VER PEDIDOS POR PREPARAR',use_container_width=True,on_click=go_orders,args=(STATES[1],))
     st.subheader('DISTRIBUCIÓN DE ÓRDENES')
-    bars=[('Pendientes de pago',m['waiting'],'#c9a125'),('Pago en verificación',m['review'],'#ed710c'),('En preparación',m['preparing'],'#ed710c'),('Enviadas / listas',m['shipped'],'#29a34b'),('Entregadas',m['delivered'],'#178338'),('Vencidas',m['expired'],'#c62c2c'),('Anuladas',m['cancelled'],'#9e9e9e')]
+    bars=[('Pendientes de pago',m['waiting'],'#c9a125'),('Pago en verificación',m['ordinary_review'],'#ed710c'),('En reserva',m['reserved'],'#ed710c'),('Reserva vencida',m['reservation_expired'],'#c62c2c'),('En preparación',m['preparing'],'#ed710c'),('Enviadas / listas',m['shipped'],'#29a34b'),('Entregadas',m['delivered'],'#178338'),('Vencidas',m['expired'],'#c62c2c'),('Anuladas',m['cancelled'],'#9e9e9e')]
     st.markdown(''.join('<div class="hh-dash-bar"><span class="hh-dash-bar-label">'+label+'</span><div class="hh-dash-bar-track"><div class="hh-dash-bar-fill" style="width:'+str(100*count/max(1,m['total']))+'%;background:'+color+'"></div></div><b>'+str(count)+'</b></div>' for label,count,color in bars),unsafe_allow_html=True)
     st.subheader('ÚLTIMAS ÓRDENES DEL PERIODO')
     if not subset:
