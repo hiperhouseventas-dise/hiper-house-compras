@@ -515,10 +515,49 @@ def orders_admin():
                 try:st.image(o['receipt'],use_container_width=True)
                 except Exception:st.caption('No se pudo visualizar la imagen. Descarga el archivo para revisarlo.')
             st.download_button('DESCARGAR COMPROBANTE RECIBIDO',o['receipt'],'comprobante.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['receipt_mime']],o['receipt_mime'],key=prefix+'receipt')
-    if s in (STATES[0],STATES[4],*RESERVATIONS):
-        if s in RESERVATIONS:st.info('Reserva hasta '+local(o['expires'])+' | Recibido: '+money(o['paid'])+' | Saldo: '+money(o['total']-o['paid']))
+    if s in RESERVATIONS:
+        from datetime import datetime, timedelta
+        from core import now, TZ
+        st.subheader('CONFIGURACIÓN DEL PLAZO DE RESERVA')
+        st.info('Reserva hasta '+local(o['expires'])+' | Recibido: '+money(o['paid'])+' | Saldo: '+money(o['total']-o['paid']))
+        current=now().astimezone(TZ)
+        previous=datetime.fromisoformat(o['expires']).astimezone(TZ)
+        base=max(current,previous)
+        term_key=prefix+'term_'+o['updated']+'_'
+        mode=st.radio('Selecciona cómo modificar el plazo',[
+            'Ampliar la reserva por días adicionales',
+            'Establecer una nueva fecha de vencimiento'],key=term_key+'mode')
+        days=None;deadline=None
+        if mode.startswith('Ampliar'):
+            days=st.number_input('Días adicionales',min_value=1,max_value=365,value=7,step=1,key=term_key+'days')
+            proposed=base+timedelta(days=int(days))
+            if s==RESERVATION_EXPIRED:st.caption('El nuevo plazo comienza desde el momento de reactivación.')
+            else:st.caption('Los días se suman al vencimiento vigente.')
+        else:
+            initial=previous if previous>current else current+timedelta(days=7)
+            date=st.date_input('Nueva fecha de vencimiento',value=initial.date(),min_value=current.date(),max_value=(base+timedelta(days=365)).date(),format='DD/MM/YYYY',key=term_key+'date')
+            hour=st.time_input('Hora de vencimiento (Bolivia)',value=initial.time().replace(second=0,microsecond=0),step=60,key=term_key+'time')
+            deadline=datetime.combine(date,hour,tzinfo=TZ)
+            proposed=deadline
+        st.write('Nuevo vencimiento: '+proposed.strftime('%d/%m/%Y | %H:%M Hrs.'))
+        valid=current<proposed<=base+timedelta(days=365)
+        if not valid:st.warning('Selecciona una fecha y hora futuras dentro del plazo permitido.')
+        confirmed=True
+        if proposed<previous:
+            confirmed=st.checkbox('Confirmo que deseo reducir el plazo vigente.',key=term_key+'shorten')
+        available=True
+        if s==RESERVATION_EXPIRED:
+            available=st.checkbox('Confirmo la disponibilidad de los productos para reactivar la reserva.',key=term_key+'available')
+        if st.button('GUARDAR NUEVO PLAZO DE RESERVA',type='primary',use_container_width=True,key=term_key+'save',disabled=not(valid and confirmed and available)):
+            try:
+                store.set_reservation_deadline(n,o['updated'],days=int(days) if days is not None else None,deadline=deadline,availability_confirmed=s==RESERVATION_EXPIRED and available)
+                side_effect('Plazo de reserva actualizado',store.get(n,admin=True))
+                st.session_state['notice']='Plazo de reserva actualizado: '+n
+                st.rerun()
+            except ValueError as e:st.error(str(e))
+    elif s in (STATES[0],STATES[4]):
         hours=st.number_input('Horas adicionales',min_value=0.25,max_value=8760.0,value=2.0,step=0.25,key=prefix+'hours')
-        if st.button('AMPLIAR / REACTIVAR RESERVA' if s in RESERVATIONS else 'AMPLIAR / REACTIVAR',key=prefix+'extend'):
+        if st.button('AMPLIAR / REACTIVAR',key=prefix+'extend'):
             try:store.extend(n,hours);side_effect('Validez ampliada',store.get(n,admin=True));st.rerun()
             except ValueError as e:st.error(str(e))
     if s in (STATES[0],STATES[4],*RESERVATIONS):payment_controls(o,store,side_effect,prefix+'payment_'+o['updated']+'_',allow_without_receipt=True)

@@ -264,3 +264,53 @@ def test_reserved_documents_and_summary(db):
     m=summarize(db.dashboard_rows())
     assert m['reserved']==1 and m['deposits']==126000 and m['balance']==294000 and m['confirmed']==126000 and m['paid']==0
     assert len(filter_rows(read_rows(db),RESERVED,''))==1
+
+
+def test_reservation_deadline_add_and_exact(db):
+    from datetime import datetime
+    from core import RESERVED, TZ
+    n,t=db.create(C,{'012-TV':1})
+    a=db.get(n,t);db.reservation_payment(n,126000,7,a['updated'],True)
+    a=db.get(n,t)
+    db.receipt(n,t,b'%PDF-new','application/pdf',a['revision'])
+    a=db.get(n,t)
+    old=datetime.fromisoformat(a['expires'])
+    db.set_reservation_deadline(n,a['updated'],days=3)
+    b=db.get(n,t)
+    assert datetime.fromisoformat(b['expires'])==old+timedelta(days=3)
+    assert b['status']==RESERVED and b['paid']==126000 and b['total']==420000
+    assert b['number']==n and b['items']==a['items'] and b['customer']==a['customer']
+    assert b['receipt']==a['receipt'] and b['receipt_revision']==b['revision']
+    assert len(db.reservation_receipts(n))==1
+    exact=(now().astimezone(TZ)+timedelta(days=2)).replace(second=0,microsecond=0)
+    db.set_reservation_deadline(n,b['updated'],deadline=exact)
+    c=db.get(n,t)
+    assert c['expires']==stamp(exact) and c['paid']==b['paid']
+    assert 'Plazo de reserva:' in db.events(n)[-1]['event']
+    with pytest.raises(ValueError):db.set_reservation_deadline(n,b['updated'],days=1)
+    for kwargs in ({'days':0},{'days':366},{'deadline':now()-timedelta(days=1)},{'deadline':datetime(2030,1,1)},{'days':1,'deadline':exact},{}):
+        with pytest.raises(ValueError):db.set_reservation_deadline(n,c['updated'],**kwargs)
+    assert db.get(n,t)['expires']==c['expires']
+    with fitz.open(stream=pdf_order(c,demo=True),filetype='pdf') as doc:
+        txt=' '.join(page.get_text() for page in doc)
+        assert exact.strftime('%d/%m/%Y') in txt
+
+def test_reservation_deadline_reactivation_and_state_guard(db):
+    from datetime import datetime
+    from core import RESERVED, RESERVATION_EXPIRED
+    n,t=db.create(C,{'012-TV':1})
+    a=db.get(n,t)
+    with pytest.raises(ValueError):db.set_reservation_deadline(n,a['updated'],days=7)
+    db.reservation_payment(n,126000,7,a['updated'],True)
+    with db.engine.begin() as c:c.execute(update(orders).where(orders.c.number==n).values(expires=stamp(now()-timedelta(days=2))))
+    b=db.get(n,t);assert b['status']==RESERVATION_EXPIRED
+    with pytest.raises(ValueError):db.set_reservation_deadline(n,b['updated'],days=3)
+    before=now()
+    db.set_reservation_deadline(n,b['updated'],days=3,availability_confirmed=True)
+    c=db.get(n,t)
+    assert c['status']==RESERVED and c['paid']==126000
+    assert before+timedelta(days=3)<=datetime.fromisoformat(c['expires'])<=now()+timedelta(days=3)
+    db.reservation_payment(n,294000,7,c['updated'])
+    d=db.get(n,t)
+    assert d['status']==STATES[1]
+    with pytest.raises(ValueError):db.set_reservation_deadline(n,d['updated'],days=1)
