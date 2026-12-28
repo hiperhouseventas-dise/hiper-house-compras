@@ -8,6 +8,9 @@ from product_images import order_photo
 
 TZ=ZoneInfo('America/La_Paz')
 STATES=['PENDIENTE DE PAGO','PAGADO | EN PROCESO DE ENVIO','PAGADO | ENVIADO','ENTREGADO AL CLIENTE','VENCIDA','ANULADA']
+RESERVED='EN RESERVA'
+RESERVATION_EXPIRED='RESERVA VENCIDA'
+RESERVATIONS=(RESERVED,RESERVATION_EXPIRED)
 DELIVERY=['RECOJO EN TIENDA EN ORURO.','ENVIO POR TRANSPORTADORA','ENVIO DIRECTO A DOMICILIO.']
 FIELDS=['nombre','ci','celular','ciudad','razon','nit','modalidad','destino','direccion']
 M=MetaData()
@@ -29,6 +32,10 @@ def cents(v):
 def digest(s): return hashlib.sha256(s.encode()).hexdigest()
 def dump(x): return json.dumps(x,ensure_ascii=False)
 def effective(row):
+    # Keep the original persisted status vocabulary (PostgreSQL CHECK constraint).
+    # A pending order with a verified positive partial balance represents a reservation.
+    if row['status']==STATES[0] and 0<row.get('paid',0)<row['total']:
+        return RESERVATION_EXPIRED if now()>=datetime.fromisoformat(row['expires']) else RESERVED
     # A receipt can only be stored before expiry by receipt(). Keep it pending until reviewed.
     if row['status']==STATES[0] and not row.get('receipt') and now()>=datetime.fromisoformat(row['expires']): return STATES[4]
     return row['status']
@@ -133,6 +140,8 @@ class Store:
             r=self._get(c,number,admin=True,lock=True)
             if r['updated']!=expected_updated:
                 raise ValueError('La orden cambió. Recarga y verifica los datos antes de eliminarla.')
+            if c.execute(select(history.c.id).where(history.c.number==number,history.c.event.like('Pago de reserva:%'))).first():
+                raise ValueError('Una orden con anticipos registrados no puede eliminarse. Anula y documenta el tratamiento del dinero.')
             c.execute(delete(history).where(history.c.number==number))
             result=c.execute(delete(orders).where(orders.c.number==number))
             if result.rowcount!=1:raise ValueError('No se pudo eliminar la orden seleccionada.')
@@ -153,15 +162,67 @@ class Store:
         if not 0<hours<=8760: raise ValueError('Duración inválida.')
         with self.engine.begin() as c:
             r=self._get(c,number,admin=True,lock=True)
-            if effective(r) not in [STATES[0],STATES[4]]: raise ValueError('Solo se amplían órdenes pendientes o vencidas.')
+            if effective(r) not in [STATES[0],STATES[4],*RESERVATIONS]: raise ValueError('Solo se amplían órdenes pendientes, vencidas o reservadas.')
             expiry=max(now(),datetime.fromisoformat(r['expires']))+timedelta(hours=hours)
-            self._write(c,r,dict(expires=stamp(expiry),status=STATES[0],revision=r['revision']+1),'Administrador','Ampliación de validez')
+            self._write(c,r,dict(expires=stamp(expiry),status=STATES[0],revision=r['revision']+1),'Administrador','Ampliación de reserva' if r['paid'] else 'Ampliación de validez')
+    def reservation_payment(self,number,amount,days,expected_updated,availability_confirmed=False):
+        """Register a NEW verified bank payment, not the cumulative amount."""
+        if type(amount) is not int or amount<=0:
+            raise ValueError('El nuevo pago debe ser mayor a cero.')
+        with self.engine.begin() as c:
+            r=self._get(c,number,admin=True,lock=True);s=effective(r)
+            if r['updated']!=expected_updated:raise ValueError('La orden cambió. Recarga antes de registrar otro pago.')
+            if s not in (STATES[0],STATES[4],*RESERVATIONS):
+                raise ValueError('No se pueden registrar anticipos en este estado.')
+            if amount>r['total']-r['paid']:raise ValueError('El pago supera el saldo pendiente.')
+            cumulative=r['paid']+amount
+            if s==STATES[4] and cumulative==r['total']:
+                raise ValueError('Reactiva primero la orden vencida sin reserva.')
+            needs_term=s in (STATES[0],STATES[4],RESERVATION_EXPIRED)
+            if needs_term and not availability_confirmed:
+                raise ValueError('Confirma la disponibilidad de los productos.')
+            expiry=r['expires']
+            if needs_term and cumulative<r['total']:
+                if type(days) is not int or not 1<=days<=365:
+                    raise ValueError('El plazo de reserva debe estar entre 1 y 365 días.')
+                expiry=stamp(now()+timedelta(days=days))
+            revision=r['revision']+1
+            mime=r['receipt_mime'] if r['receipt'] else ''
+            if r['receipt']:
+                if mime not in ('application/pdf','image/png','image/jpeg'):
+                    raise ValueError('Formato del comprobante no reconocido.')
+                # Use the existing private assets table, inside the same transaction.
+                # Reject reusing an identical already-confirmed receipt for this order.
+                previous=c.execute(select(history.c.snapshot).where(history.c.number==number,history.c.event.like('Pago de reserva:%'))).scalars()
+                for snap in previous:
+                    prev=json.loads(snap)
+                    key='respay:'+digest(number+':'+str(prev['revision']))
+                    data=c.execute(select(assets.c.data).where(assets.c.name==key)).scalar()
+                    if data is not None and bytes(data)==bytes(r['receipt']):
+                        raise ValueError('Este comprobante ya fue confirmado anteriormente.')
+                key='respay:'+digest(number+':'+str(revision))
+                c.execute(insert(assets).values(name=key,data=r['receipt']))
+            target=STATES[1] if cumulative==r['total'] else STATES[0]
+            self._write(c,r,dict(paid=cumulative,status=target,expires=expiry,revision=revision,
+                receipt=None,receipt_mime=None,receipt_revision=None),'Administrador',
+                'Pago de reserva: '+money(amount)+' | '+(mime or 'sin comprobante'))
+    def reservation_receipts(self,number):
+        """Administrative-only caller; never expose archived receipts via the client route."""
+        with self.engine.connect() as c:
+            result=[]
+            rows=c.execute(select(history).where(history.c.number==number,history.c.event.like('Pago de reserva:%')).order_by(history.c.id)).mappings()
+            for e in rows:
+                revision=json.loads(e['snapshot'])['revision']
+                key='respay:'+digest(number+':'+str(revision))
+                data=c.execute(select(assets.c.data).where(assets.c.name==key)).scalar()
+                result.append(dict(id=e['id'],time=e['time'],event=e['event'],data=data,mime=e['event'].rsplit(' | ',1)[-1]))
+            return result
     def receipt(self,number,token,data,mime,revision):
         if not data or len(data)>10*1024*1024: raise ValueError('Comprobante máximo de 10 MB.')
         if not ((mime=='application/pdf' and data.startswith(b'%PDF-')) or (mime=='image/png' and data.startswith(b'\x89PNG\r\n\x1a\n')) or (mime=='image/jpeg' and data.startswith(b'\xff\xd8\xff'))): raise ValueError('Solo PDF, PNG o JPG válidos.')
         with self.engine.begin() as c:
             r=self._get(c,number,token,lock=True)
-            if effective(r)!=STATES[0] or revision!=r['revision']: raise ValueError('Orden vencida o modificada; consulta la versión vigente.')
+            if effective(r) not in (STATES[0],RESERVED) or revision!=r['revision']: raise ValueError('Orden vencida o modificada; consulta la versión vigente.')
             if r['receipt']: raise ValueError('Ya existe un comprobante pendiente de revisión.')
             self._write(c,r,dict(receipt=data,receipt_mime=mime,receipt_revision=revision),'Cliente','Comprobante recibido')
     def save_logistics(self,number,fields,guide=None,mime=None,remove=False,expected_updated=None):
@@ -191,7 +252,7 @@ class Store:
         with self.engine.begin() as c:
             r=self._get(c,number,admin=True,lock=True); s=effective(r)
             if expected_updated is not None and r['updated']!=expected_updated:raise ValueError('La orden cambió. Recarga y revisa los datos vigentes.')
-            allowed={STATES[0]:[STATES[1],STATES[5]],STATES[1]:[STATES[2],STATES[5]],STATES[2]:[STATES[3]],STATES[3]:[],STATES[4]:[STATES[5]],STATES[5]:[]}
+            allowed={STATES[0]:[STATES[1],STATES[5]],STATES[1]:[STATES[2],STATES[5]],STATES[2]:[STATES[3]],STATES[3]:[],STATES[4]:[STATES[5]],STATES[5]:[],RESERVED:[STATES[5]],RESERVATION_EXPIRED:[STATES[5]]}
             if target not in allowed[s]: raise ValueError('Cambio de estado no permitido.')
             p=r['paid'] if paid is None else paid
             if target in [STATES[1],STATES[2]] and p!=r['total']: raise ValueError('Verifica y concilia el importe antes de continuar.')
@@ -212,7 +273,7 @@ class Store:
         with self.engine.begin() as c:
             r=self._get(c,number,admin=True,lock=True)
             if expected_updated is not None and r['updated']!=expected_updated:raise ValueError('La orden cambió. Recarga y revisa el comprobante vigente.')
-            if effective(r)!=STATES[0] or not r['receipt']: raise ValueError('No hay comprobante pendiente.')
+            if effective(r) not in (STATES[0],*RESERVATIONS) or not r['receipt']: raise ValueError('No hay comprobante pendiente.')
             self._write(c,r,dict(receipt=None,receipt_mime=None,receipt_revision=None),'Administrador','Comprobante rechazado: '+note)
 
 assets=Table('assets',M,Column('name',String(80),primary_key=True),Column('data',LargeBinary,nullable=False))

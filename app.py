@@ -2,7 +2,7 @@ import streamlit as st
 import io, os, html, hmac, hashlib, json, base64, re, time
 from PIL import Image
 from openpyxl import Workbook, load_workbook
-from core import Store, STATES, DELIVERY, money, local, cents, get_asset, put_asset
+from core import Store, STATES, RESERVED, RESERVATION_EXPIRED, RESERVATIONS, DELIVERY, money, local, cents, get_asset, put_asset
 from documents import pdf_order,png_order
 from confirmation import purchase_screen
 from dashboard import dashboard
@@ -196,7 +196,7 @@ def title(s):
     style='hh-title hh-title-purchase' if s=='SOLICITUD DE COMPRA' else 'hh-title'
     st.markdown(f'<div class="{style}">{html.escape(s)}</div>',unsafe_allow_html=True)
 def status(o):
-    s=o['status']; color='#a87900' if s==STATES[0] else '#d02020' if s in STATES[4:] else '#138939'
+    s=o['status']; color='#ed710c' if s==RESERVED else '#a87900' if s==STATES[0] else '#d02020' if s in (STATES[4],STATES[5],RESERVATION_EXPIRED) else '#138939'
     val=html.escape(s)
     if s==STATES[1]:val='PAGADO <span style="color:#ef710c">| EN PROCESO DE ENVIO</span>'
     st.markdown(f'<div style="font-weight:800;color:{color};font-size:1.1rem">{val}</div>',unsafe_allow_html=True)
@@ -515,12 +515,13 @@ def orders_admin():
                 try:st.image(o['receipt'],use_container_width=True)
                 except Exception:st.caption('No se pudo visualizar la imagen. Descarga el archivo para revisarlo.')
             st.download_button('DESCARGAR COMPROBANTE RECIBIDO',o['receipt'],'comprobante.'+{'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}[o['receipt_mime']],o['receipt_mime'],key=prefix+'receipt')
-    if s in [STATES[0],STATES[4]]:
+    if s in (STATES[0],STATES[4],*RESERVATIONS):
+        if s in RESERVATIONS:st.info('Reserva hasta '+local(o['expires'])+' | Recibido: '+money(o['paid'])+' | Saldo: '+money(o['total']-o['paid']))
         hours=st.number_input('Horas adicionales',min_value=0.25,max_value=8760.0,value=2.0,step=0.25,key=prefix+'hours')
-        if st.button('AMPLIAR / REACTIVAR',key=prefix+'extend'):
+        if st.button('AMPLIAR / REACTIVAR RESERVA' if s in RESERVATIONS else 'AMPLIAR / REACTIVAR',key=prefix+'extend'):
             try:store.extend(n,hours);side_effect('Validez ampliada',store.get(n,admin=True));st.rerun()
             except ValueError as e:st.error(str(e))
-    if s==STATES[0]:payment_controls(o,store,side_effect,prefix+'payment_'+o['updated']+'_',allow_without_receipt=True)
+    if s in (STATES[0],STATES[4],*RESERVATIONS):payment_controls(o,store,side_effect,prefix+'payment_'+o['updated']+'_',allow_without_receipt=True)
     if s in STATES[1:4]:logistics_admin(o)
     if s==STATES[1]:
         st.write('Diferencia por conciliar: '+money(o['total']-o['paid']))
@@ -529,14 +530,21 @@ def orders_admin():
     if s in STATES[1:3]:shipping_controls(o,store,side_effect,prefix+'shipping_'+o['updated']+'_')
     if s in [STATES[0],STATES[1],STATES[4]]:
         with st.expander('MODIFICAR ORDEN'):edit_ui(o,admin=True)
-        with st.expander('ANULAR ORDEN'):
-            note=st.text_input('Motivo de anulación y devolución si corresponde',key=prefix+'cancel_note');confirm=st.checkbox('Confirmo la anulación',key=prefix+'cancel_confirmation')
-            if st.button('ANULAR',disabled=not note or not confirm,key=prefix+'cancel'):store.transition(n,STATES[5],note=note);side_effect('Orden anulada',store.get(n,admin=True));st.rerun()
+    if s in (STATES[0],STATES[1],STATES[4],*RESERVATIONS):
+        with st.expander('ANULAR RESERVA' if s in RESERVATIONS else 'ANULAR ORDEN'):
+            note=st.text_input('Motivo de anulación y tratamiento del dinero recibido si corresponde',key=prefix+'cancel_note');confirm=st.checkbox('Confirmo la anulación',key=prefix+'cancel_confirmation')
+            if st.button('ANULAR',disabled=not note.strip() or not confirm,key=prefix+'cancel'):
+                try:store.transition(n,STATES[5],note=note.strip(),expected_updated=o['updated']);side_effect('Orden anulada',store.get(n,admin=True));st.rerun()
+                except ValueError as e:st.error(str(e))
     if config('drive') and st.button('REINTENTAR RESPALDO DRIVE',key=prefix+'backup'):
         try:drive_backup(dict(config('drive')),o,*docs(o));st.success('Respaldo enviado a Drive.')
         except Exception:st.error('No se pudo guardar en Drive.')
     with st.expander('HISTORIAL'):
         for e in store.events(n):st.write(local(e['time'])+' | '+e['actor']+' | '+e['event'])
+        for e in store.reservation_receipts(n):
+            if e['data']:
+                ext={'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'}.get(e['mime'],'bin')
+                st.download_button('DESCARGAR '+e['event'].split(' | ')[0]+' — '+local(e['time']),e['data'],'pago-'+n+'-'+str(e['id'])+'.'+ext,e['mime'],key=prefix+'archive_'+str(e['id']))
     with st.expander('ELIMINAR ORDEN DE PRUEBA'):
         st.warning('Eliminación irreversible del registro y su historial. Solo para simulacros sin pagos reales ni obligaciones pendientes. No se devuelve dinero ni se eliminan copias externas.')
         st.text('Orden seleccionada: '+n)

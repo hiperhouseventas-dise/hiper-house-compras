@@ -198,3 +198,69 @@ def test_delete_test_order_preserves_other_orders_and_sequence(db):
     assert db.get(other,other_token)['total']==420000
     assert len(db.catalog(True))==2
     assert db.create(C,{'018-LAV':1})[0].endswith('-1002')
+
+
+def test_reservation_payment_lifecycle(db):
+    from core import RESERVED, RESERVATION_EXPIRED
+    n,t=db.create(C,{'018-LAV':1})
+    o=db.get(n,t)
+    with pytest.raises(ValueError):db.reservation_payment(n,294000,7,o['updated'],False)
+    db.receipt(n,t,b'%PDF-first','application/pdf',o['revision'])
+    o=db.get(n,t)
+    db.reservation_payment(n,294000,7,o['updated'],True)
+    a=db.get(n,t)
+    assert a['status']==RESERVED and a['paid']==294000 and a['total']==980000
+    assert timedelta(days=6, hours=23)<__import__('datetime').datetime.fromisoformat(a['expires'])-now()<=timedelta(days=7)
+    assert a['number']==n and not a['receipt']
+    assert db.reservation_receipts(n)[0]['data']==b'%PDF-first'
+    with pytest.raises(ValueError):db.reservation_payment(n,10000,7,o['updated'],True)
+    with pytest.raises(ValueError):db.transition(n,STATES[2])
+    with pytest.raises(ValueError):db.edit(n,C,{'018-LAV':2},a['revision'],t)
+    with pytest.raises(ValueError):db.reservation_payment(n,686001,7,a['updated'],True)
+    db.receipt(n,t,b'%PDF-second','application/pdf',a['revision'])
+    a=db.get(n,t)
+    db.reservation_payment(n,100000,7,a['updated'])
+    b=db.get(n,t)
+    assert b['paid']==394000 and b['expires']==a['expires']
+    with db.engine.begin() as c:c.execute(update(orders).where(orders.c.number==n).values(expires=stamp(now()-timedelta(seconds=1))))
+    b=db.get(n,t)
+    assert b['status']==RESERVATION_EXPIRED and b['paid']==394000
+    with pytest.raises(ValueError):db.receipt(n,t,b'%PDF-late','application/pdf',b['revision'])
+    db.extend(n,24)
+    b=db.get(n,t)
+    assert b['status']==RESERVED and b['paid']==394000
+    db.receipt(n,t,b'%PDF-final','application/pdf',b['revision'])
+    b=db.get(n,t)
+    db.reservation_payment(n,586000,7,b['updated'])
+    assert db.get(n,t)['status']==STATES[1] and db.get(n,t)['paid']==980000
+    assert len(db.reservation_receipts(n))==3
+    db.transition(n,STATES[2])
+    assert db.get(n,t)['status']==STATES[2]
+
+def test_reservation_expired_activation_and_cancel(db):
+    from core import RESERVED, RESERVATION_EXPIRED
+    n,t=db.create(C,{'012-TV':1})
+    with db.engine.begin() as c:c.execute(update(orders).where(orders.c.number==n).values(expires=stamp(now()-timedelta(seconds=1))))
+    a=db.get(n,t)
+    assert a['status']==STATES[4]
+    db.reservation_payment(n,126000,7,a['updated'],True)
+    b=db.get(n,t)
+    assert b['status']==RESERVED and b['paid']==126000
+    with pytest.raises(ValueError):db.transition(n,STATES[5])
+    db.transition(n,STATES[5],note='Devolución por coordinar')
+    assert db.get(n,t)['paid']==126000 and db.get(n,t)['status']==STATES[5]
+
+def test_reserved_documents_and_summary(db):
+    from core import RESERVED
+    from dashboard import summarize
+    from order_management import filter_rows, read_rows
+    n,t=db.create(C,{'012-TV':1})
+    a=db.get(n,t);db.reservation_payment(n,126000,7,a['updated'],True)
+    b=db.get(n,t)
+    with fitz.open(stream=pdf_order(b,demo=True),filetype='pdf') as doc:
+        txt=' '.join(page.get_text() for page in doc)
+        assert 'EN RESERVA' in txt and 'SALDO PENDIENTE' in txt and '2.940,00' in txt and '1.260,00' in txt
+        assert 'VALIDO POR 2 HORAS' not in txt
+    m=summarize(db.dashboard_rows())
+    assert m['reserved']==1 and m['deposits']==126000 and m['balance']==294000 and m['confirmed']==126000 and m['paid']==0
+    assert len(filter_rows(read_rows(db),RESERVED,''))==1

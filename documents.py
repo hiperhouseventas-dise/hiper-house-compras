@@ -6,7 +6,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, Flowable
 from PIL import Image as PILImage
 import fitz
-from core import money, local, STATES, DELIVERY, TZ
+from core import money, local, STATES, RESERVED, RESERVATION_EXPIRED, RESERVATIONS, DELIVERY, TZ
 
 ORANGE=colors.HexColor('#f26308')
 BLACK=colors.HexColor('#101010')
@@ -71,7 +71,8 @@ def pdf_order(o,logo=None,qr=None,demo=False):
         t=table([[p(k,10,True),p('' if k.endswith(':') else ':',10,True,align=1,markup=True),p(v,10)] for k,v in rows],[width*.33,14,width*.67-14],[('BACKGROUND',(0,0),(0,-1),LIGHT),('BOX',(0,0),(-1,-1),.55,LINE),('LINEBELOW',(0,0),(-1,-2),.45,LINE),('LINEAFTER',(0,0),(0,-1),.5,colors.white)])
         story.extend([KeepTogether([SectionBar(name,width),t]),Spacer(1,8)])
     status=o['status']
-    sc='#a87900' if status==STATES[0] else '#c82121' if status in STATES[4:] else '#148a39'
+    reserved=status in RESERVATIONS
+    sc='#f26308' if status==RESERVED else '#a87900' if status==STATES[0] else '#c82121' if status in (STATES[4],STATES[5],RESERVATION_EXPIRED) else '#148a39'
     state_html=('<font color="#148a39">PAGADO</font> | <font color="#ef710c">EN PROCESO DE ENVIO</font>' if status==STATES[1] else '<font color="'+sc+'">'+esc(status)+'</font>')
     rightw=width*.31;leftw=width-rightw-8
     left=[image(logo,176,60) if logo else p('HIPER HOUSE',26,True,ORANGE),Spacer(1,3),p('IMPORTADORA Y DISTRIBUIDORA DE EQUIPOS PARA EL HOGAR - HIPERHOUSE SRL | Nit 300 948 027',7),Spacer(1,2),p('ORURO: Calle Bolivar #390 - Entre Av. Brasil y Rajka Bakovic | Tel. 78096999 | 62409595',7.4)]
@@ -81,6 +82,7 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     expiry=datetime.fromisoformat(o['expires'])
     original_expiry=datetime.fromisoformat(o['created'])+timedelta(hours=2)
     expiry_label='VALIDO POR 2 HORAS HASTA:' if expiry==original_expiry else 'VALIDEZ AMPLIADA HASTA:'
+    if reserved:expiry_label='RESERVA VÁLIDA HASTA:' if status==RESERVED else 'RESERVA VENCIDA EL:'
     expiry_text=expiry.astimezone(TZ).strftime('%d/%m/%Y | %H:%M Hrs.')
     red=colors.HexColor('#d00000')
     right=[meta,Spacer(1,3),p(expiry_label,8.5,True,red,align=2),p(expiry_text,8.5,False,red,align=2)]
@@ -116,13 +118,19 @@ def pdf_order(o,logo=None,qr=None,demo=False):
     tw=width*.46
     totals=table([[p('Subtotal',11,True),p(money(o['total']),11,True,align=2)],[p('Envío',11,True),p('GRATIS (Bs. 0,00)',10,True,ORANGE,2)],[p('TOTAL',16,True,colors.white),p(money(o['total']),16,True,colors.white,2)]],[tw*.36,tw*.64],[('BACKGROUND',(0,0),(-1,1),LIGHT),('BACKGROUND',(0,0),(0,1),GRAY),('LINEBELOW',(0,0),(-1,1),1,colors.white),('BACKGROUND',(0,2),(-1,2),ORANGE)])
     totals.hAlign='RIGHT'
-    if status==STATES[0] and not o.get('receipt') and (qr or demo):
+    if reserved:
+        # Retain the approved original total, append the reservation figures only.
+        balance_table=table([[p('PAGO RECIBIDO',9,True,colors.white),p(money(o['paid']),11,True,colors.white,2)],[p('SALDO PENDIENTE',9,True,colors.white),p(money(o['total']-o['paid']),11,True,colors.white,2)]],[tw*.48,tw*.52],[('BACKGROUND',(0,0),(-1,0),colors.HexColor('#198b3e')),('BACKGROUND',(0,1),(-1,1),red)])
+        balance_table.hAlign='RIGHT'
+    if status in (STATES[0],RESERVED) and not o.get('receipt') and (qr or demo):
         payw=tw;qrw=width-payw-12
         qr_side=min(215 if demo else 230,qrw-16)
         instructions=[totals,Spacer(1,9)]
-        if o.get('paid'):instructions.extend([p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid']),9,True),Spacer(1,5)])
+        if reserved:instructions.extend([balance_table,Spacer(1,5)])
+        elif o.get('paid'):instructions.extend([p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid']),9,True),Spacer(1,5)])
         instructions.extend([SectionBar('INSTRUCCIONES DE PAGO',payw,220),Spacer(1,6)])
         steps=['Escanea el QR de pago con tu aplicación bancaria.','Realiza el pago por el monto total de <font color="#f26308"><b>'+esc(money(o['total']))+'</b></font>.','Carga la imagen de tu comprobante de pago, en el enlace privado de tu N° DE ORDEN : <font color="#f26308"><b>'+esc(o['number'])+'</b></font>, y <b>avisanos por Whatsapp</b> para agilizar tu envio.']
+        if reserved:steps[1]='Completa el saldo pendiente de <font color="#f26308"><b>'+esc(money(o['total']-o['paid']))+'</b></font> antes del vencimiento de tu reserva.'
         if demo:instructions.extend([p('DOCUMENTO DE PRUEBA — NO REALIZAR PAGOS',8,True,ORANGE),Spacer(1,3)])
         for idx,step in enumerate(steps,1):
             instructions.append(table([[p(str(idx),10,True,colors.white,1),p(step,9.5,markup=True)]],[20,payw-20],[('BACKGROUND',(0,0),(0,0),ORANGE),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),2),('BOTTOMPADDING',(0,0),(-1,-1),2)]));instructions.append(Spacer(1,3))
@@ -135,14 +143,16 @@ def pdf_order(o,logo=None,qr=None,demo=False):
         story.extend([Spacer(1,3),KeepTogether([block])])
     else:
         story.extend([Spacer(1,3),totals,Spacer(1,9)])
-        if o.get('paid'):story.extend([p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid']),9,True),Spacer(1,5)])
+        if reserved:story.extend([balance_table,Spacer(1,5),p('Comprobante en revisión.' if o.get('receipt') else 'Contacta con HIPER HOUSE antes de realizar otro pago.',9,True)])
+        elif o.get('paid'):story.extend([p('Pago confirmado: '+money(o['paid'])+' | Diferencia: '+money(o['total']-o['paid']),9,True),Spacer(1,5)])
         if status==STATES[0]:story.append(p('Comprobante en revisión.' if o.get('receipt') else 'QR bancario pendiente de configuración. No realizar pagos.',9,True))
     def frame(cv,d):
         cv.setFillColor(colors.black);cv.rect(0,h-40,w,40,fill=1,stroke=0)
         cv.setFillColor(ORANGE);cv.setFont('Helvetica-Bold',30);cv.drawCentredString(w/2,h-30,'ORDEN DE COMPRA')
         cv.setFillColor(colors.black);cv.rect(0,0,w,42,fill=1,stroke=0)
         cv.setFillColor(colors.white);cv.setFont('Helvetica-Bold',7.2)
-        for k,s in enumerate(FOOTER):cv.drawCentredString(w/2,30-k*10,s)
+        footer=FOOTER if not reserved else ['La presente ORDEN DE COMPRA registra el anticipo confirmado y el saldo pendiente de la reserva.','Completa el saldo dentro del plazo acordado con HIPER HOUSE.','Si la reserva vence, comunícate con nosotros para coordinar el saldo y el tratamiento del anticipo.']
+        for k,s in enumerate(footer):cv.drawCentredString(w/2,30-k*10,s)
         cv.setFont('Helvetica',6);cv.drawRightString(w-5,2,str(d.page))
     doc.build(story,onFirstPage=frame,onLaterPages=frame)
     return buf.getvalue()
