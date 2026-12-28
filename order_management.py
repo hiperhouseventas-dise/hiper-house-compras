@@ -7,14 +7,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
-from core import effective, STATES, DELIVERY, TZ, now, stamp, local, money
+from core import effective, STATES, RESERVED, RESERVATION_EXPIRED, RESERVATIONS, DELIVERY, TZ, now, stamp, local, money
 
 REVIEW='PAGO EN VERIFICACIÓN'
-FILTERS=['TODOS',REVIEW]+STATES
-COLORS={STATES[0]:('#8a6900','#fff4cb'),REVIEW:('#b95400','#fff0dc'),STATES[1]:('#b95400','#fff0dc'),STATES[2]:('#18783b','#e6f5e9'),STATES[3]:('#18783b','#e6f5e9'),STATES[4]:('#bb2222','#fde8e8'),STATES[5]:('#bb2222','#fde8e8')}
+FILTERS=['TODOS',REVIEW]+STATES+list(RESERVATIONS)
+COLORS={STATES[0]:('#8a6900','#fff4cb'),REVIEW:('#b95400','#fff0dc'),STATES[1]:('#b95400','#fff0dc'),STATES[2]:('#18783b','#e6f5e9'),STATES[3]:('#18783b','#e6f5e9'),STATES[4]:('#bb2222','#fde8e8'),STATES[5]:('#bb2222','#fde8e8'),RESERVED:('#b95400','#fff0dc'),RESERVATION_EXPIRED:('#bb2222','#fde8e8')}
 
 def display_status(o):
     if o['status']==STATES[0] and o.get('receipt'):return REVIEW
+    if o['status'] in RESERVATIONS and o.get('receipt'):return o['status']+' | '+REVIEW
     if o.get('customer',{}).get('modalidad')==DELIVERY[0]:
         if o['status']==STATES[1]:return 'PAGADO | EN PREPARACIÓN PARA RECOJO'
         if o['status']==STATES[2]:return 'PAGADO | LISTO PARA RECOGER'
@@ -44,7 +45,7 @@ def filter_rows(rows,state,query,start=None,end=None):
     result=[]
     for o in rows:
         s=o['status']
-        if state==REVIEW and not (s==STATES[0] and o.get('receipt')):continue
+        if state==REVIEW and not (s in (STATES[0],*RESERVATIONS) and o.get('receipt')):continue
         if state==STATES[0] and (s!=STATES[0] or o.get('receipt')):continue
         if state not in ('TODOS',REVIEW,STATES[0]) and s!=state:continue
         day=datetime.fromisoformat(o['created']).astimezone(TZ).date()
@@ -63,14 +64,14 @@ def safe(v):
 def export_orders(rows):
     wb=Workbook();ws=wb.active;ws.title='Órdenes'
     details=wb.create_sheet('Productos por orden')
-    ws.append(['Orden','Registro','Vencimiento','Estado','Versión','Cliente','CI','Celular','Ciudad','Razón social','NIT','Modalidad','Destino','Dirección','Total Bs','Pagado Bs','Comprobante recibido'])
+    ws.append(['Orden','Registro','Vencimiento','Estado','Versión','Cliente','CI','Celular','Ciudad','Razón social','NIT','Modalidad','Destino','Dirección','Total Bs','Pagado Bs','Comprobante recibido','Saldo pendiente Bs'])
     details.append(['Orden','Código','Modelo','Producto','Cantidad','Precio unitario Bs','Subtotal Bs'])
     for o in rows:
         d=o['customer']
-        ws.append([safe(v) for v in [o['number'],local(o['created']),local(o['expires']),display_status(o),o['revision'],*[d.get(k,'') for k in ['nombre','ci','celular','ciudad','razon','nit','modalidad','destino','direccion']],o['total']/100,o['paid']/100,'SÍ' if o.get('receipt') else 'NO']])
+        ws.append([safe(v) for v in [o['number'],local(o['created']),local(o['expires']),display_status(o),o['revision'],*[d.get(k,'') for k in ['nombre','ci','celular','ciudad','razon','nit','modalidad','destino','direccion']],o['total']/100,o['paid']/100,'SÍ' if o.get('receipt') else 'NO',max(0,o['total']-o['paid'])/100]])
         for i in o['items']:
             details.append([safe(v) for v in [o['number'],i['code'],i['model'],i['name'],i['qty'],i['offer']/100,i['subtotal']/100]])
-    for sheet,amount_cols in [(ws,(15,16)),(details,(6,7))]:
+    for sheet,amount_cols in [(ws,(15,16,18)),(details,(6,7))]:
         sheet.freeze_panes='A2';sheet.auto_filter.ref=sheet.dimensions
         for cell in sheet[1]:
             cell.font=Font(color='FFFFFF',bold=True);cell.fill=PatternFill('solid',fgColor='202020')
@@ -131,7 +132,7 @@ def orders_list(store):
     matched=filter_rows(rows,filt,query,start,end)
     c1,c2=st.columns(2)
     c1.metric('Órdenes encontradas',len(matched))
-    c2.metric('Importe confirmado',money(sum(o['paid'] for o in matched if o['status'] in STATES[1:4])))
+    c2.metric('Importe confirmado',money(sum(o['paid'] for o in matched if o['status'] in (*STATES[1:4],*RESERVATIONS))))
     if not demo:st.download_button('EXPORTAR ÓRDENES FILTRADAS A EXCEL',export_orders(matched),'ordenes_hiper_house.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',use_container_width=True)
     if not matched:st.info('No hay órdenes que coincidan con los filtros.');return None
     page_count=(len(matched)+24)//25
